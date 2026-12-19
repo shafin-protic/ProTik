@@ -235,9 +235,13 @@ async function initializeFirebase() {
   }
 
   try {
-    const appName = "daymark-web-" + Date.now();
-    appInstance = sdk.appMod.initializeApp(buildFirebaseConfigObject(), appName);
+    const appName = "protik-web";
+    const existing = sdk.appMod.getApps().find((a) => a.name === appName);
+    appInstance = existing || sdk.appMod.initializeApp(buildFirebaseConfigObject(), appName);
     authInstance = sdk.authMod.getAuth(appInstance);
+    if (typeof sdk.authMod.setPersistence === "function" && sdk.authMod.browserLocalPersistence) {
+      await sdk.authMod.setPersistence(authInstance, sdk.authMod.browserLocalPersistence);
+    }
     const dbId = currentConfig.databaseId && currentConfig.databaseId !== "(default)"
       ? currentConfig.databaseId
       : undefined;
@@ -1155,6 +1159,8 @@ async function resetConfig() {
 // Google Calendar OAuth (calendar.readonly) & Events API
 // ---------------------------------------------------------------------------
 const GCAL_TOKEN_KEY = "protik_gcal_token_v1";
+const GCAL_CONNECTED_KEY = "protik_gcal_connected_v1";
+const GCAL_CACHE_KEY = "protik_gcal_cache_v1";
 const GCAL_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 const GCAL_COLORS = {
   "1": "#7986CB", "2": "#33B679", "3": "#8E24AA", "4": "#E67C73",
@@ -1164,11 +1170,11 @@ const GCAL_COLORS = {
 
 function getStoredGCalToken() {
   try {
-    const raw = sessionStorage.getItem(GCAL_TOKEN_KEY);
+    const raw = localStorage.getItem(GCAL_TOKEN_KEY);
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (!obj || !obj.token || (obj.expiresAt && Date.now() > obj.expiresAt)) {
-      sessionStorage.removeItem(GCAL_TOKEN_KEY);
+      localStorage.removeItem(GCAL_TOKEN_KEY);
       return null;
     }
     return obj.token;
@@ -1180,24 +1186,71 @@ function getStoredGCalToken() {
 function setStoredGCalToken(token) {
   try {
     if (!token) {
-      sessionStorage.removeItem(GCAL_TOKEN_KEY);
+      localStorage.removeItem(GCAL_TOKEN_KEY);
     } else {
-      sessionStorage.setItem(GCAL_TOKEN_KEY, JSON.stringify({
+      localStorage.setItem(GCAL_TOKEN_KEY, JSON.stringify({
         token,
         expiresAt: Date.now() + 50 * 60 * 1000
       }));
+      localStorage.setItem(GCAL_CONNECTED_KEY, "true");
     }
   } catch (_err) {
     // ignore
   }
 }
 
-function isGoogleCalendarConnected() {
+function isGCalFlagSet() {
+  try {
+    return localStorage.getItem(GCAL_CONNECTED_KEY) === "true";
+  } catch (_err) {
+    return false;
+  }
+}
+
+function getCachedGoogleCalendarData() {
+  try {
+    const raw = localStorage.getItem(GCAL_CACHE_KEY);
+    if (!raw) return { calendars: [], events: [], cachedAt: null };
+    const parsed = JSON.parse(raw);
+    return {
+      calendars: Array.isArray(parsed && parsed.calendars) ? parsed.calendars : [],
+      events: Array.isArray(parsed && parsed.events) ? parsed.events : [],
+      cachedAt: parsed && parsed.cachedAt ? Number(parsed.cachedAt) : null
+    };
+  } catch (_err) {
+    return { calendars: [], events: [], cachedAt: null };
+  }
+}
+
+function saveGoogleCalendarCache(calendars, events) {
+  try {
+    localStorage.setItem(GCAL_CACHE_KEY, JSON.stringify({
+      calendars: Array.isArray(calendars) ? calendars : [],
+      events: Array.isArray(events) ? events.slice(0, 1500) : [],
+      cachedAt: Date.now()
+    }));
+    localStorage.setItem(GCAL_CONNECTED_KEY, "true");
+  } catch (_err) {
+    // ignore
+  }
+}
+
+function hasValidGCalToken() {
   return Boolean(getStoredGCalToken());
+}
+
+function isGoogleCalendarConnected() {
+  return Boolean(getStoredGCalToken() || isGCalFlagSet());
 }
 
 function disconnectGoogleCalendar() {
   setStoredGCalToken(null);
+  try {
+    localStorage.removeItem(GCAL_CONNECTED_KEY);
+    localStorage.removeItem(GCAL_CACHE_KEY);
+  } catch (_err) {
+    // ignore
+  }
 }
 
 async function connectGoogleCalendar() {
@@ -1207,7 +1260,7 @@ async function connectGoogleCalendar() {
   }
   const provider = new sdk.authMod.GoogleAuthProvider();
   provider.addScope(GCAL_SCOPE);
-  provider.setCustomParameters({ prompt: "consent select_account" });
+  provider.setCustomParameters({ prompt: "select_account" });
   const result = await sdk.authMod.signInWithPopup(authInstance, provider);
   const credential = sdk.authMod.GoogleAuthProvider.credentialFromResult(result);
   const token = credential && credential.accessToken;
@@ -1331,6 +1384,7 @@ async function fetchAllGoogleCalendarsAndEvents(timeMinIso, timeMaxIso) {
       events.push(...r.value);
     }
   }
+  saveGoogleCalendarCache(targets, events);
   return { calendars: targets, events };
 }
 
@@ -1370,6 +1424,8 @@ window.DayMarkCloud = {
   setHabitLog,
   saveSettings,
   pushAllState,
+  hasValidGCalToken,
+  getCachedGoogleCalendarData,
   isGoogleCalendarConnected,
   connectGoogleCalendar,
   disconnectGoogleCalendar,

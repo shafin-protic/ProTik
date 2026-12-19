@@ -2013,35 +2013,7 @@
         title: "Date, tags & priority",
         "aria-label": "Date, tags and priority",
         onClick: () => openQuickTagPriorityModal(task)
-      }, iconSvg(["M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z", { tag: "circle", attrs: { cx: "7", cy: "7", r: "1.5" } }], 14)),
-      el("button", {
-        type: "button",
-        className: "icon-btn sm",
-        title: "Edit task",
-        "aria-label": "Edit task",
-        onClick: () => openTaskEditorModal(task)
-      }, iconSvg(["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"], 14)),
-      el("button", {
-        type: "button",
-        className: "icon-btn sm",
-        title: task.status === "SKIPPED" ? "Restore task" : "Skip task",
-        "aria-label": task.status === "SKIPPED" ? "Restore task" : "Skip task",
-        onClick: () => setTaskStatus(task, task.status === "SKIPPED" ? "ACTIVE" : "SKIPPED")
-      }, iconSvg(["m5 4 10 8-10 8V4z", "M19 5v14"], 14)),
-      el("button", {
-        type: "button",
-        className: "icon-btn sm",
-        title: task.status === "ARCHIVED" ? "Restore task" : "Archive task",
-        "aria-label": task.status === "ARCHIVED" ? "Restore task" : "Archive task",
-        onClick: () => setTaskStatus(task, task.status === "ARCHIVED" ? "ACTIVE" : "ARCHIVED")
-      }, iconSvg(["M21 8v13H3V8", "M1 3h22v5H1z", "M10 12h4"], 14)),
-      el("button", {
-        type: "button",
-        className: "icon-btn sm danger",
-        title: "Delete task",
-        "aria-label": "Delete task",
-        onClick: () => deleteTaskWithUndo(task)
-      }, iconSvg(["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6"], 14))
+      }, iconSvg(["M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z", { tag: "circle", attrs: { cx: "7", cy: "7", r: "1.5" } }], 14))
     ];
 
     const showTick = task.status === "ACTIVE" || isDone;
@@ -4738,8 +4710,33 @@
   // ---------------------------------------------------------------------------
   // Google Calendar Integration Handlers
   // ---------------------------------------------------------------------------
-  async function loadGCalEvents() {
+  function hydrateGCalCache() {
+    if (!window.DayMarkCloud || typeof window.DayMarkCloud.getCachedGoogleCalendarData !== "function") return;
+    const cached = window.DayMarkCloud.getCachedGoogleCalendarData();
+    if (Array.isArray(cached.calendars) && cached.calendars.length && !ui.gcalCalendars.length) {
+      ui.gcalCalendars = cached.calendars;
+    }
+    if (Array.isArray(cached.events) && cached.events.length && !ui.gcalEvents.length) {
+      ui.gcalEvents = cached.events;
+    }
+  }
+
+  async function loadGCalEvents(manualClick) {
     if (!window.DayMarkCloud || !window.DayMarkCloud.isGoogleCalendarConnected()) return;
+    const hasToken = typeof window.DayMarkCloud.hasValidGCalToken === "function"
+      ? window.DayMarkCloud.hasValidGCalToken()
+      : true;
+    if (!hasToken) {
+      hydrateGCalCache();
+      if (manualClick) {
+        await handleConnectGCal();
+      } else {
+        ui.gcalError = "Session expired — click Refresh to update events.";
+        if (ui.tab === "calendar") renderCalendarView();
+        if (ui.tab === "settings") renderSettings();
+      }
+      return;
+    }
     ui.gcalSyncing = true;
     ui.gcalError = null;
     if (ui.tab === "calendar") renderCalendarView();
@@ -4757,7 +4754,13 @@
       }
       ui.gcalError = null;
     } catch (err) {
-      ui.gcalError = (err && err.message) ? err.message : "Failed to load Google Calendar events.";
+      // Keep cached calendars and events visible if token expired
+      if (err && (err.code === "gcal/expired" || err.code === "gcal/not-connected")) {
+        hydrateGCalCache();
+        ui.gcalError = "Session expired — click Refresh to update events.";
+      } else {
+        ui.gcalError = (err && err.message) ? err.message : "Failed to load Google Calendar events.";
+      }
     } finally {
       ui.gcalSyncing = false;
       if (ui.tab === "calendar") renderCalendarView();
@@ -4824,24 +4827,36 @@
   const calGCalToggleEl = document.getElementById("btn-cal-gcal-toggle");
   if (calGCalToggleEl) calGCalToggleEl.addEventListener("click", () => toggleShowGCalEvents(!state.preferences.showGoogleCalendarEvents));
   const calGCalRefreshEl = document.getElementById("btn-cal-gcal-refresh");
-  if (calGCalRefreshEl) calGCalRefreshEl.addEventListener("click", loadGCalEvents);
+  if (calGCalRefreshEl) calGCalRefreshEl.addEventListener("click", () => loadGCalEvents(true));
 
   const gcalShowToggleEl = document.getElementById("gcal-show-toggle");
   if (gcalShowToggleEl) gcalShowToggleEl.addEventListener("change", (e) => toggleShowGCalEvents(e.target.checked));
   const gcalConnectEl = document.getElementById("btn-gcal-connect");
   if (gcalConnectEl) gcalConnectEl.addEventListener("click", handleConnectGCal);
   const gcalRefreshEl = document.getElementById("btn-gcal-refresh");
-  if (gcalRefreshEl) gcalRefreshEl.addEventListener("click", loadGCalEvents);
+  if (gcalRefreshEl) gcalRefreshEl.addEventListener("click", () => loadGCalEvents(true));
   const gcalDisconnectEl = document.getElementById("btn-gcal-disconnect");
   if (gcalDisconnectEl) gcalDisconnectEl.addEventListener("click", handleDisconnectGCal);
 
+  function initGCalOnStartup() {
+    if (!window.DayMarkCloud || !window.DayMarkCloud.isGoogleCalendarConnected()) return;
+    hydrateGCalCache();
+    renderAll();
+    const hasToken = typeof window.DayMarkCloud.hasValidGCalToken === "function"
+      ? window.DayMarkCloud.hasValidGCalToken()
+      : true;
+    if (hasToken) {
+      loadGCalEvents(false);
+    }
+  }
+
   window.addEventListener("daymark-cloud-ready", () => {
     bindCloudBridge();
-    if (window.DayMarkCloud && window.DayMarkCloud.isGoogleCalendarConnected()) loadGCalEvents();
+    initGCalOnStartup();
   });
   if (window.DayMarkCloud) {
     bindCloudBridge();
-    if (window.DayMarkCloud.isGoogleCalendarConnected()) loadGCalEvents();
+    initGCalOnStartup();
   } else if (window.location.protocol === "file:") {
     renderCloudStatus({
       user: null,
