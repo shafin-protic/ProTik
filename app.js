@@ -230,6 +230,79 @@
     return "ACTIVE";
   }
 
+  function normalizeRecurrenceType(raw) {
+    const s = String(raw || "").trim().toUpperCase();
+    if (s === "WEEKLY" || s === "MONTHLY" || s === "YEARLY" || s === "CUSTOM_DAYS") return s;
+    return "NONE";
+  }
+
+  function normalizeRecurrenceDays(raw) {
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return 1;
+    return Math.min(3650, Math.max(1, n));
+  }
+
+  function recurrenceBadge(type, days) {
+    const t = normalizeRecurrenceType(type);
+    const d = normalizeRecurrenceDays(days);
+    if (t === "WEEKLY") return "Weekly";
+    if (t === "MONTHLY") return "Monthly";
+    if (t === "YEARLY") return "Yearly";
+    if (t === "CUSTOM_DAYS") return `Every ${d}d`;
+    return "";
+  }
+
+  function nextOccurrenceMillis(baseMs, type, days) {
+    const t = normalizeRecurrenceType(type);
+    if (t === "NONE") return baseMs;
+    const d = new Date(baseMs);
+    const safeDays = normalizeRecurrenceDays(days);
+    if (t === "WEEKLY") d.setDate(d.getDate() + 7);
+    else if (t === "MONTHLY") d.setMonth(d.getMonth() + 1);
+    else if (t === "YEARLY") d.setFullYear(d.getFullYear() + 1);
+    else if (t === "CUSTOM_DAYS") d.setDate(d.getDate() + safeDays);
+    return d.getTime();
+  }
+
+  function prevOccurrenceMillis(baseMs, type, days) {
+    const t = normalizeRecurrenceType(type);
+    if (t === "NONE") return baseMs;
+    const d = new Date(baseMs);
+    const safeDays = normalizeRecurrenceDays(days);
+    if (t === "WEEKLY") d.setDate(d.getDate() - 7);
+    else if (t === "MONTHLY") d.setMonth(d.getMonth() - 1);
+    else if (t === "YEARLY") d.setFullYear(d.getFullYear() - 1);
+    else if (t === "CUSTOM_DAYS") d.setDate(d.getDate() - safeDays);
+    return d.getTime();
+  }
+
+  function advanceTaskOccurrenceMillis(baseMs, type, days) {
+    const todayStart = startOfDay(Date.now());
+    const anchor = (baseMs !== null && baseMs !== undefined && Number.isFinite(Number(baseMs)))
+      ? Number(baseMs)
+      : (todayStart + 12 * 3600 * 1000);
+    let next = nextOccurrenceMillis(anchor, type, days);
+    let guard = 0;
+    while (startOfDay(next) < todayStart && guard < 5000) {
+      next = nextOccurrenceMillis(next, type, days);
+      guard++;
+    }
+    return next;
+  }
+
+  function effectiveCountdownTargetMillis(ev, todayStartMs) {
+    const t = normalizeRecurrenceType(ev.recurrenceType);
+    if (t === "NONE" || !ev.targetDateMillis) return ev.targetDateMillis;
+    const refToday = todayStartMs !== undefined ? todayStartMs : startOfDay(Date.now());
+    let cur = Number(ev.targetDateMillis);
+    let guard = 0;
+    while (startOfDay(cur) < refToday && guard < 5000) {
+      cur = nextOccurrenceMillis(cur, t, ev.recurrenceIntervalDays);
+      guard++;
+    }
+    return cur;
+  }
+
   function normalizeHabitStatus(raw) {
     const s = String(raw || "").toUpperCase();
     if (s === "DONE" || s === "MISSED" || s === "SKIPPED") return s;
@@ -518,6 +591,8 @@
           reminderEnabled: dueDateMillis !== null && Boolean(t.reminderEnabled),
           reminderOffsetMinutes: Number.isFinite(taskRem) ? Math.min(10080, Math.max(0, Math.round(taskRem))) : 0,
           subtasks: sanitizeSubtasks(t.subtasks),
+          recurrenceType: normalizeRecurrenceType(t.recurrenceType),
+          recurrenceIntervalDays: normalizeRecurrenceDays(t.recurrenceIntervalDays),
           createdAtMs: created,
           updatedAtMs: updated
         });
@@ -539,7 +614,9 @@
           category: String(c.category || "").trim().slice(0, 32),
           targetDateMillis: target,
           createdDateMillis: created,
-          colorHex: safeHex(c.colorHex, "#2DD4BF")
+          colorHex: safeHex(c.colorHex, "#2DD4BF"),
+          recurrenceType: normalizeRecurrenceType(c.recurrenceType),
+          recurrenceIntervalDays: normalizeRecurrenceDays(c.recurrenceIntervalDays)
         });
       }
     }
@@ -1875,6 +1952,15 @@
         })
       );
     }
+    const recBadge = recurrenceBadge(task.recurrenceType, task.recurrenceIntervalDays);
+    if (recBadge) {
+      metaChildren.push(
+        el("span", {
+          className: "meta-pill today",
+          textContent: `↻ ${recBadge}`
+        })
+      );
+    }
     if (folder) {
       metaChildren.push(
         el("span", {
@@ -1920,6 +2006,41 @@
     let titleEl = null;
 
     const commitToggleComplete = () => {
+      const recType = normalizeRecurrenceType(task.recurrenceType);
+      if (task.status === "ACTIVE" && recType !== "NONE") {
+        const snapshot = {
+          dueDateMillis: task.dueDateMillis,
+          hasDueTime: task.hasDueTime,
+          status: task.status,
+          subtasks: sanitizeSubtasks(task.subtasks).map((s) => ({ ...s }))
+        };
+        const nextDue = advanceTaskOccurrenceMillis(task.dueDateMillis, recType, task.recurrenceIntervalDays);
+        const resetSubs = sanitizeSubtasks(task.subtasks).map((s) => ({ ...s, completed: false }));
+        task.dueDateMillis = nextDue;
+        task.subtasks = resetSubs;
+        task.status = "ACTIVE";
+        task.updatedAtMs = Date.now();
+        saveState();
+        if (window.DayMarkCloud) {
+          if (typeof window.DayMarkCloud.advanceRecurringTask === "function") {
+            window.DayMarkCloud.advanceRecurringTask(task.id, nextDue, resetSubs, "ACTIVE");
+          } else {
+            window.DayMarkCloud.upsertTask(task);
+          }
+        }
+        renderAll();
+        showToast(`Moved to ${formatDueLabel(task)}`, "Undo", () => {
+          task.dueDateMillis = snapshot.dueDateMillis;
+          task.hasDueTime = snapshot.hasDueTime;
+          task.status = snapshot.status;
+          task.subtasks = snapshot.subtasks;
+          task.updatedAtMs = Date.now();
+          saveState();
+          if (window.DayMarkCloud) window.DayMarkCloud.upsertTask(task);
+          renderAll();
+        });
+        return;
+      }
       task.status = task.status === "ACTIVE" ? "COMPLETED" : "ACTIVE";
       task.updatedAtMs = Date.now();
       saveState();
@@ -1953,8 +2074,43 @@
       let nextStatus = null;
       if (allDone && task.status === "ACTIVE") nextStatus = "COMPLETED";
       else if (!allDone && task.status === "COMPLETED") nextStatus = "ACTIVE";
+      const recType = normalizeRecurrenceType(task.recurrenceType);
 
       const commit = () => {
+        if (nextStatus === "COMPLETED" && recType !== "NONE") {
+          const snapshot = {
+            dueDateMillis: task.dueDateMillis,
+            hasDueTime: task.hasDueTime,
+            status: task.status,
+            subtasks: list.map((s) => ({ ...s }))
+          };
+          const nextDue = advanceTaskOccurrenceMillis(task.dueDateMillis, recType, task.recurrenceIntervalDays);
+          const resetSubs = nextList.map((s) => ({ ...s, completed: false }));
+          task.dueDateMillis = nextDue;
+          task.subtasks = resetSubs;
+          task.status = "ACTIVE";
+          task.updatedAtMs = Date.now();
+          saveState();
+          if (window.DayMarkCloud) {
+            if (typeof window.DayMarkCloud.advanceRecurringTask === "function") {
+              window.DayMarkCloud.advanceRecurringTask(task.id, nextDue, resetSubs, "ACTIVE");
+            } else {
+              window.DayMarkCloud.upsertTask(task);
+            }
+          }
+          renderAll();
+          showToast(`All subtasks done — moved to ${formatDueLabel(task)}`, "Undo", () => {
+            task.dueDateMillis = snapshot.dueDateMillis;
+            task.hasDueTime = snapshot.hasDueTime;
+            task.status = snapshot.status;
+            task.subtasks = snapshot.subtasks;
+            task.updatedAtMs = Date.now();
+            saveState();
+            if (window.DayMarkCloud) window.DayMarkCloud.upsertTask(task);
+            renderAll();
+          });
+          return;
+        }
         task.subtasks = nextList;
         if (nextStatus) task.status = nextStatus;
         task.updatedAtMs = Date.now();
@@ -2604,9 +2760,10 @@
 
     const grid = document.getElementById("countdown-grid");
     clearChildren(grid);
+    const now = startOfDay(Date.now());
     const items = state.countdowns
       .filter((c) => !ui.countdownCategory || c.category === ui.countdownCategory)
-      .sort((a, b) => a.targetDateMillis - b.targetDateMillis);
+      .sort((a, b) => effectiveCountdownTargetMillis(a, now) - effectiveCountdownTargetMillis(b, now));
 
     if (items.length === 0) {
       grid.appendChild(
@@ -2621,11 +2778,14 @@
 
     const r = 40;
     const circ = 2 * Math.PI * r;
-    const now = startOfDay(Date.now());
 
     items.forEach((ev) => {
-      const target = startOfDay(ev.targetDateMillis);
-      const created = startOfDay(ev.createdDateMillis || now);
+      const recType = normalizeRecurrenceType(ev.recurrenceType);
+      const effTargetMs = effectiveCountdownTargetMillis(ev, now);
+      const target = startOfDay(effTargetMs);
+      const created = (recType !== "NONE" && effTargetMs !== ev.targetDateMillis)
+        ? startOfDay(prevOccurrenceMillis(effTargetMs, recType, ev.recurrenceIntervalDays))
+        : startOfDay(ev.createdDateMillis || now);
       const daysLeft = Math.round((target - now) / DAY_MS);
       const totalSpan = Math.max(1, Math.round((target - created) / DAY_MS));
       const elapsed = Math.round((now - created) / DAY_MS);
@@ -2634,6 +2794,7 @@
       else if (totalSpan <= 1) progress = 0.08;
       else progress = Math.min(1, Math.max(0.06, elapsed / totalSpan));
       const accent = safeHex(ev.colorHex, "#2DD4BF");
+      const recBadge = recurrenceBadge(recType, ev.recurrenceIntervalDays);
 
       const numText = daysLeft === 0 ? "0" : String(Math.abs(daysLeft));
       const unitText = daysLeft === 0 ? "Today" : (daysLeft > 0 ? (daysLeft === 1 ? "day left" : "days left") : (daysLeft === -1 ? "day ago" : "days ago"));
@@ -2650,6 +2811,14 @@
           "stroke-dashoffset": (circ * (1 - progress)).toFixed(2)
         })
       ]);
+
+      const pillChildren = [];
+      if (ev.category) {
+        pillChildren.push(el("span", { className: "cat-pill", style: { background: hexAlpha(accent, 0.16), color: accent }, textContent: ev.category }));
+      }
+      if (recBadge) {
+        pillChildren.push(el("span", { className: "cat-pill", style: { background: hexAlpha("#2DD4BF", 0.14), color: "var(--accent, #2DD4BF)" }, textContent: `↻ ${recBadge}` }));
+      }
 
       const tile = el("div", {
         className: "countdown-tile",
@@ -2675,8 +2844,8 @@
             ]);
           }
         }, "⋯"),
-        ev.category
-          ? el("span", { className: "cat-pill", style: { background: hexAlpha(accent, 0.16), color: accent }, textContent: ev.category })
+        pillChildren.length
+          ? el("div", { className: "row-gap", style: { gap: "4px", justifyContent: "center", flexWrap: "wrap" } }, pillChildren)
           : el("span", { style: { height: "22px" } }),
         el("div", { className: "ring-wrap" }, [
           svg,
@@ -2687,7 +2856,7 @@
         ]),
         el("div", { style: { width: "100%" } }, [
           el("div", { className: "tile-title", textContent: ev.title }),
-          el("div", { className: "tile-date", textContent: formatShortDate(ev.targetDateMillis) })
+          el("div", { className: "tile-date", textContent: formatShortDate(effTargetMs) })
         ])
       ]);
       grid.appendChild(tile);
@@ -3364,6 +3533,8 @@
     const isEdit = Boolean(existing);
     const opts = prefill || {};
     let selectedPriority = isEdit ? existing.priority : (opts.priority || "NONE");
+    let recurrenceType = isEdit ? normalizeRecurrenceType(existing.recurrenceType) : "NONE";
+    let recurrenceDays = isEdit ? normalizeRecurrenceDays(existing.recurrenceIntervalDays) : 1;
     let tags = isEdit ? [...existing.tags] : [...(opts.tags || [])];
     let subtasks = isEdit ? sanitizeSubtasks(existing.subtasks).map((s) => ({ ...s })) : [];
     let editorSubsHidden = false;
@@ -3427,6 +3598,55 @@
         if (notesVisible) notesArea.focus();
       }
     }, (isEdit && existing.notes) ? "Show notes (added)" : "+ Add notes");
+
+    // Repeat / Recurrence chips + custom days input
+    const repeatWrap = el("div", { className: "field-group" });
+    const repeatRow = el("div", { className: "chips-row" });
+    const repeatDaysInput = el("input", {
+      type: "number",
+      className: "text-input",
+      min: "1",
+      max: "3650",
+      value: String(recurrenceDays),
+      style: { width: "92px" }
+    });
+    repeatDaysInput.addEventListener("input", () => {
+      recurrenceDays = normalizeRecurrenceDays(repeatDaysInput.value);
+    });
+    const repeatCustomRow = el("div", { className: "row-gap", style: { alignItems: "center", marginTop: "6px" } }, [
+      el("span", { style: { fontSize: "0.86rem", color: "var(--on-surface-variant)" }, textContent: "Every" }),
+      repeatDaysInput,
+      el("span", { style: { fontSize: "0.86rem", color: "var(--on-surface-variant)" }, textContent: "days" })
+    ]);
+    function renderRepeatControls() {
+      clearChildren(repeatRow);
+      [
+        { id: "NONE", label: "No repeat" },
+        { id: "WEEKLY", label: "Weekly" },
+        { id: "MONTHLY", label: "Monthly" },
+        { id: "YEARLY", label: "Yearly" },
+        { id: "CUSTOM_DAYS", label: "Every N days" }
+      ].forEach((opt) => {
+        repeatRow.appendChild(
+          el("button", {
+            type: "button",
+            className: "chip" + (recurrenceType === opt.id ? " active" : ""),
+            onClick: () => {
+              recurrenceType = opt.id;
+              if (opt.id !== "NONE" && !dateField.getValue()) {
+                dateField.setValue(toDayKey(Date.now()));
+              }
+              renderRepeatControls();
+            }
+          }, opt.label)
+        );
+      });
+      repeatCustomRow.classList.toggle("hidden", recurrenceType !== "CUSTOM_DAYS");
+    }
+    renderRepeatControls();
+    repeatWrap.appendChild(el("span", { className: "field-label", textContent: "Repeat" }));
+    repeatWrap.appendChild(repeatRow);
+    repeatWrap.appendChild(repeatCustomRow);
 
     // Priority chips
     const prioRow = el("div", { className: "chips-row" });
@@ -3543,13 +3763,22 @@
         hasDueTime = combined.hasDueTime;
       }
       tags.forEach(ensureTagExists);
+      const safeInterval = normalizeRecurrenceDays(repeatDaysInput.value);
       const cleanSubs = sanitizeSubtasks(subtasks);
       const allSubsDone = cleanSubs.length > 0 && cleanSubs.every((s) => s.completed);
       let effectiveStatus = isEdit ? existing.status : (allSubsDone ? "COMPLETED" : "ACTIVE");
       let autoCompleted = false;
+      let advancedRecurring = false;
       if (isEdit && existing.status === "ACTIVE" && allSubsDone) {
-        effectiveStatus = "COMPLETED";
-        autoCompleted = true;
+        if (recurrenceType !== "NONE") {
+          dueDateMillis = advanceTaskOccurrenceMillis(dueDateMillis, recurrenceType, safeInterval);
+          cleanSubs.forEach((s) => { s.completed = false; });
+          effectiveStatus = "ACTIVE";
+          advancedRecurring = true;
+        } else {
+          effectiveStatus = "COMPLETED";
+          autoCompleted = true;
+        }
       } else if (isEdit && existing.status === "COMPLETED" && cleanSubs.length > 0 && !allSubsDone) {
         effectiveStatus = "ACTIVE";
       }
@@ -3565,6 +3794,8 @@
         reminderEnabled: dueDateMillis !== null && reminderCheck.checked,
         reminderOffsetMinutes: Number(reminderSelect.value) || 0,
         subtasks: cleanSubs,
+        recurrenceType,
+        recurrenceIntervalDays: safeInterval,
         status: effectiveStatus,
         updatedAtMs: now
       };
@@ -3583,12 +3814,16 @@
       saveState();
       if (window.DayMarkCloud) window.DayMarkCloud.upsertTask(savedTask);
       closeModal();
-      if (autoCompleted) {
+      if (autoCompleted || advancedRecurring) {
         playCompleteChime();
       }
       if (typeof opts.onSaved === "function") opts.onSaved();
       renderAll();
-      showToast(autoCompleted ? "All subtasks done — task completed" : (isEdit ? "Task saved" : "Task created"));
+      showToast(
+        advancedRecurring
+          ? `Moved to ${formatDueLabel(savedTask)}`
+          : (autoCompleted ? "All subtasks done — task completed" : (isEdit ? "Task saved" : "Task created"))
+      );
     }
 
     // Enter jumps to next field instead of staying trapped
@@ -3638,6 +3873,7 @@
         el("label", { className: "field-label", textContent: "Folder" }),
         folderSelect
       ]),
+      repeatWrap,
       el("div", { className: "field-group" }, [
         el("span", { className: "field-label", textContent: "Priority" }),
         prioRow
@@ -3775,10 +4011,15 @@
     setTimeout(() => titleInput.focus(), 20);
   }
 
-  // Quick Date, Tags & Priority picker (desktop counterpart to left-to-right swipe)
+  // Quick Group, Date, Tags & Priority picker (desktop counterpart to left-to-right swipe)
   function openQuickTagPriorityModal(task) {
     let selectedPriority = task.priority;
     let selectedTags = [...task.tags];
+    const folderSelect = el("select", { className: "select-input" }, [
+      el("option", { value: "" }, "No group / folder"),
+      ...state.folders.map((f) => el("option", { value: f.id }, `${f.iconKey} ${f.name}`))
+    ]);
+    folderSelect.value = task.folderId || "";
     const initialDayKey = (task.dueDateMillis !== null && task.dueDateMillis !== undefined)
       ? toDayKey(task.dueDateMillis)
       : "";
@@ -3839,7 +4080,7 @@
 
     openModal([
       el("div", { className: "modal-header" }, [
-        el("h2", { textContent: "Date, Tags & Priority" }),
+        el("h2", { textContent: "Group, Date & Tags" }),
         el("button", {
           type: "button",
           className: "btn-primary small",
@@ -3856,6 +4097,7 @@
               task.reminderEnabled = false;
             }
             selectedTags.forEach(ensureTagExists);
+            task.folderId = folderSelect.value;
             task.priority = selectedPriority;
             task.tags = selectedTags;
             task.updatedAtMs = Date.now();
@@ -3867,6 +4109,10 @@
         }, "Apply")
       ]),
       el("div", { className: "subtitle", textContent: task.title }),
+      el("div", { className: "field-group" }, [
+        el("label", { className: "field-label", textContent: "Group / Folder" }),
+        folderSelect
+      ]),
       el("div", { className: "field-group" }, [
         el("label", { className: "field-label", textContent: "Deadline date" }),
         dateField.el
@@ -3959,6 +4205,8 @@
   function openCountdownEditorModal(existing) {
     const isEdit = Boolean(existing);
     let colorHex = isEdit ? existing.colorHex : SWATCH_COLORS[state.countdowns.length % SWATCH_COLORS.length];
+    let recurrenceType = isEdit ? normalizeRecurrenceType(existing.recurrenceType) : "NONE";
+    let recurrenceDays = isEdit ? normalizeRecurrenceDays(existing.recurrenceIntervalDays) : 1;
 
     const titleInput = el("input", {
       type: "text",
@@ -3977,17 +4225,62 @@
     );
     const dateInput = dateField.el;
 
+    const cdRepeatWrap = el("div", { className: "field-group" });
+    const cdRepeatRow = el("div", { className: "chips-row" });
+    const cdRepeatDaysInput = el("input", {
+      type: "number",
+      className: "text-input",
+      min: "1",
+      max: "3650",
+      value: String(recurrenceDays),
+      style: { width: "92px" }
+    });
+    cdRepeatDaysInput.addEventListener("input", () => {
+      recurrenceDays = normalizeRecurrenceDays(cdRepeatDaysInput.value);
+    });
+    const cdRepeatCustomRow = el("div", { className: "row-gap", style: { alignItems: "center", marginTop: "6px" } }, [
+      el("span", { style: { fontSize: "0.86rem", color: "var(--on-surface-variant)" }, textContent: "Every" }),
+      cdRepeatDaysInput,
+      el("span", { style: { fontSize: "0.86rem", color: "var(--on-surface-variant)" }, textContent: "days" })
+    ]);
+    function renderCdRepeat() {
+      clearChildren(cdRepeatRow);
+      [
+        { id: "NONE", label: "No repeat" },
+        { id: "WEEKLY", label: "Weekly" },
+        { id: "MONTHLY", label: "Monthly" },
+        { id: "YEARLY", label: "Yearly" },
+        { id: "CUSTOM_DAYS", label: "Every N days" }
+      ].forEach((opt) => {
+        cdRepeatRow.appendChild(
+          el("button", {
+            type: "button",
+            className: "chip" + (recurrenceType === opt.id ? " active" : ""),
+            onClick: () => { recurrenceType = opt.id; renderCdRepeat(); }
+          }, opt.label)
+        );
+      });
+      cdRepeatCustomRow.classList.toggle("hidden", recurrenceType !== "CUSTOM_DAYS");
+    }
+    renderCdRepeat();
+    cdRepeatWrap.appendChild(el("span", { className: "field-label", textContent: "Repeat" }));
+    cdRepeatWrap.appendChild(cdRepeatRow);
+    cdRepeatWrap.appendChild(cdRepeatCustomRow);
+
     function save() {
       const title = titleInput.value.trim().slice(0, 80);
       const selectedDateKey = dateField.getValue();
       if (!title || !selectedDateKey) { titleInput.focus(); return; }
       const targetMs = fromDayKey(selectedDateKey);
+      const safeInterval = normalizeRecurrenceDays(cdRepeatDaysInput.value);
       let savedCd;
       if (isEdit) {
         existing.title = title;
         existing.category = catSelect.value;
         existing.targetDateMillis = targetMs;
         existing.colorHex = colorHex;
+        existing.recurrenceType = recurrenceType;
+        existing.recurrenceIntervalDays = safeInterval;
         savedCd = existing;
       } else {
         savedCd = {
@@ -3996,7 +4289,9 @@
           category: catSelect.value,
           targetDateMillis: targetMs,
           createdDateMillis: startOfDay(Date.now()),
-          colorHex
+          colorHex,
+          recurrenceType,
+          recurrenceIntervalDays: safeInterval
         };
         state.countdowns.push(savedCd);
       }
@@ -4023,6 +4318,7 @@
         el("div", { className: "field-group" }, [el("label", { className: "field-label", textContent: "Target date" }), dateInput]),
         el("div", { className: "field-group" }, [el("label", { className: "field-label", textContent: "Category" }), catSelect])
       ]),
+      cdRepeatWrap,
       el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "Accent color" }), buildColorSwatches(colorHex, (hex) => { colorHex = hex; })]),
       el("div", { className: "modal-footer" }, [el("button", { type: "button", className: "btn-text", onClick: closeModal }, "Cancel")])
     ]);

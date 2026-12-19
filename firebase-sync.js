@@ -343,6 +343,17 @@ function cleanTaskSubtasks(subtasks) {
   return out;
 }
 
+function normalizeRecurrenceType(raw) {
+  const s = String(raw || "").trim().toUpperCase();
+  return ["WEEKLY", "MONTHLY", "YEARLY", "CUSTOM_DAYS"].includes(s) ? s : "NONE";
+}
+
+function normalizeRecurrenceDays(raw) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(3650, Math.max(1, n));
+}
+
 function taskCreatePayload(uid, t) {
   const hasDue = t.dueDateMillis !== null && t.dueDateMillis !== undefined && Number.isFinite(Number(t.dueDateMillis)) && Number(t.dueDateMillis) >= 0;
   const payload = {
@@ -357,6 +368,8 @@ function taskCreatePayload(uid, t) {
     reminderEnabled: hasDue && Boolean(t.reminderEnabled),
     reminderOffsetMinutes: Math.min(10080, Math.max(0, Math.round(Number(t.reminderOffsetMinutes) || 0))),
     subtasks: cleanTaskSubtasks(t.subtasks),
+    recurrenceType: normalizeRecurrenceType(t.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(t.recurrenceIntervalDays),
     createdAt: sdk.fsMod.serverTimestamp(),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
@@ -380,6 +393,8 @@ function taskUpdatePayload(t) {
     reminderEnabled: hasDue && Boolean(t.reminderEnabled),
     reminderOffsetMinutes: Math.min(10080, Math.max(0, Math.round(Number(t.reminderOffsetMinutes) || 0))),
     subtasks: cleanTaskSubtasks(t.subtasks),
+    recurrenceType: normalizeRecurrenceType(t.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(t.recurrenceIntervalDays),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
 }
@@ -427,6 +442,8 @@ function docToTask(d) {
     reminderEnabled: hasDue && Boolean(data.reminderEnabled),
     reminderOffsetMinutes: Number.isFinite(Number(data.reminderOffsetMinutes)) ? Number(data.reminderOffsetMinutes) : 0,
     subtasks: cleanTaskSubtasks(data.subtasks),
+    recurrenceType: normalizeRecurrenceType(data.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(data.recurrenceIntervalDays),
     createdAtMs: timestampToMs(data.createdAt, now),
     updatedAtMs: timestampToMs(data.updatedAt, now)
   };
@@ -447,6 +464,8 @@ function countdownCreatePayload(uid, c) {
     targetDateMillis: Math.max(0, Math.round(Number(c.targetDateMillis) || 0)),
     createdDateMillis: Math.max(0, Math.round(Number(c.createdDateMillis) || Date.now())),
     colorHex: safeHex(c.colorHex, "#2DD4BF"),
+    recurrenceType: normalizeRecurrenceType(c.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(c.recurrenceIntervalDays),
     createdAt: sdk.fsMod.serverTimestamp(),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
@@ -458,6 +477,8 @@ function countdownUpdatePayload(c) {
     category: String(c.category || "").trim().slice(0, 32),
     targetDateMillis: Math.max(0, Math.round(Number(c.targetDateMillis) || 0)),
     colorHex: safeHex(c.colorHex, "#2DD4BF"),
+    recurrenceType: normalizeRecurrenceType(c.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(c.recurrenceIntervalDays),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
 }
@@ -470,7 +491,9 @@ function docToCountdown(d) {
     category: String(data.category || "").trim().slice(0, 32),
     targetDateMillis: Number.isFinite(Number(data.targetDateMillis)) ? Number(data.targetDateMillis) : 0,
     createdDateMillis: Number.isFinite(Number(data.createdDateMillis)) ? Number(data.createdDateMillis) : Date.now(),
-    colorHex: safeHex(data.colorHex, "#2DD4BF")
+    colorHex: safeHex(data.colorHex, "#2DD4BF"),
+    recurrenceType: normalizeRecurrenceType(data.recurrenceType),
+    recurrenceIntervalDays: normalizeRecurrenceDays(data.recurrenceIntervalDays)
   };
 }
 
@@ -830,6 +853,19 @@ async function updateTaskSubtasks(taskId, subtasks, status) {
       payload.status = status;
     }
     await sdk.fsMod.updateDoc(userDoc("tasks", id), payload);
+  });
+}
+
+async function advanceRecurringTask(taskId, nextDueDateMillis, subtasks, status) {
+  const id = safeDocId(taskId);
+  if (!id || !knownRemoteIds.tasks.has(id)) return;
+  await safeCloudOp(async () => {
+    await sdk.fsMod.updateDoc(userDoc("tasks", id), {
+      dueDateMillis: Math.max(0, Math.round(Number(nextDueDateMillis) || 0)),
+      subtasks: cleanTaskSubtasks(subtasks),
+      status: ["ACTIVE", "COMPLETED", "SKIPPED", "ARCHIVED"].includes(status) ? status : "ACTIVE",
+      updatedAt: sdk.fsMod.serverTimestamp()
+    });
   });
 }
 
@@ -1412,6 +1448,7 @@ window.DayMarkCloud = {
   upsertTask,
   updateTaskStatus,
   updateTaskSubtasks,
+  advanceRecurringTask,
   deleteTask,
   upsertFolder,
   deleteFolder,
