@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="oled_dark" data-accent="teal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProTik — Tasks, Calendar, Countdown &amp; Habits</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230D1112'/%3E%3Cpath d='M44.5 16.5A20 20 0 1 0 51.5 29' fill='none' stroke='%232DD4BF' stroke-width='6' stroke-linecap='butt'/%3E%3Cpath d='M22 33l8.5 8.5L51 15' fill='none' stroke='%232DD4BF' stroke-width='6.5' stroke-linecap='butt' stroke-linejoin='miter'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="butt" stroke-linejoin="miter">
+            <path d="M17.2 6.2A8.5 8.5 0 1 0 20 11"></path>
+            <path d="M7.5 12.2 11 15.7 20.5 4.8"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">ProTik</div>
+          <div class="brand-sub" id="sidebar-status">0 active</div>
+          <button type="button" class="sync-pill" id="sidebar-sync-pill" title="Cloud sync settings">
+            <span class="sync-dot offline" id="sidebar-sync-dot"></span>
+            <span id="sidebar-sync-label">Local only</span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button type="button" class="nav-item active" data-tab="tasks" id="nav-tasks">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.8-5.2"/></svg>
+          <span>Tasks</span>
+          <span class="nav-badge" id="badge-tasks">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="calendar" id="nav-calendar">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          <span>Calendar</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="countdown" id="nav-countdown">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h12v4l-4 5 4 5v6H6v-6l4-5-4-5V2z"/></svg>
+          <span>Countdown</span>
+          <span class="nav-badge muted" id="badge-countdown">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="habits" id="nav-habits">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M7 15V9M12 15V5M17 15v-3"/></svg>
+          <span>Habits</span>
+          <span class="nav-badge muted" id="badge-habits">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-divider"></div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-section-header">
+          <span>Folders</span>
+          <button type="button" class="icon-btn tiny" id="btn-sidebar-add-folder" title="New folder" aria-label="New folder">+</button>
+        </div>
+        <div id="sidebar-folders" class="sidebar-filter-list"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-section-header">
+          <span>Tags</span>
+          <button type="button" class="icon-btn tiny" id="btn-sidebar-add-tag" title="New tag" aria-label="New tag">+</button>
+        </div>
+        <div id="sidebar-tags" class="sidebar-filter-list tags-wrap"></div>
+      </div>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-hints">
+        <span><kbd>N</kbd> New</span>
+        <span><kbd>/</kbd> Search</span>
+        <span><kbd>1-4</kbd> Tabs</span>
+      </div>
+
+      <button type="button" class="nav-item" id="nav-settings-sidebar">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <button type="button" class="icon-btn hidden" id="btn-back-from-settings" aria-label="Back">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div>
+            <h1 id="page-title">Tasks</h1>
+            <p class="subtitle" id="page-subtitle">0 active</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="search-box" id="topbar-search-wrap">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="global-search" placeholder="Search tasks, notes, #tag..." autocomplete="off" />
+          </div>
+          <button type="button" class="btn-primary" id="btn-primary-add">
+            <span aria-hidden="true">+</span>
+            <span id="btn-primary-add-label">New Task</span>
+          </button>
+          <button type="button" class="icon-btn" id="btn-top-settings" title="Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <div class="content-scroll">
+        <!-- TASKS VIEW -->
+        <section id="view-tasks" class="view active" aria-label="Tasks">
+          <!-- Fast Quick-Add Bar with @folder, #tag, !priority autocomplete -->
+          <div class="quick-add-wrap">
+            <div class="quick-add-bar">
+              <span class="quick-add-icon" aria-hidden="true">+</span>
+              <input
+                type="text"
+                id="quick-add-input"
+                placeholder="Quick add task… try @folder  #tag  !high  ~date  (Enter to save)"
+                autocomplete="off"
+              />
+              <button type="button" id="quick-add-date-btn" class="pill-date-btn" title="Pick date (~)" aria-label="Pick deadline date">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                <span id="quick-add-date-label">Pick date</span>
+              </button>
+              <input type="hidden" id="quick-add-date" />
+              <button type="button" class="btn-soft small" id="btn-quick-expand" title="Open full editor">Details</button>
+              <button type="button" class="btn-primary small" id="btn-quick-save">Add</button>
+            </div>
+            <div id="quick-suggestions" class="quick-suggestions hidden" role="listbox"></div>
+          </div>
+
+          <!-- Summary Stats -->
+          <div class="stats-row four-col" id="task-stats-row">
+            <button type="button" class="stat-card" data-stat="DUE">
+              <span class="stat-label"><i class="dot overdue"></i>Due</span>
+              <strong id="stat-due">0</strong>
+            </button>
+            <button type="button" class="stat-card" data-stat="TODAY">
+              <span class="stat-label"><i class="dot today"></i>Today</span>
+              <strong id="stat-today">0</strong>
+            </button>
+            <button type="button" class="stat-card" data-stat="UPCOMING">
+              <span class="stat-label"><i class="dot upcoming"></i>Upcoming</span>
+              <strong id="stat-upcoming">0</strong>
+            </button>
+            <button type="button" class="stat-card" data-stat="COMPLETED">
+              <span class="stat-label"><i class="dot completed"></i>Completed</span>
+              <strong id="stat-completed">0</strong>
+            </button>
+          </div>
+
+          <!-- Active Filters Row -->
+          <div id="active-filters-row" class="chips-row hidden"></div>
+
+          <!-- Group-By + Status Filters -->
+          <div class="toolbar-row">
+            <div class="chips-row" id="group-by-row">
+              <span class="row-label">Group:</span>
+              <button type="button" class="chip" data-group="date">Date</button>
+              <button type="button" class="chip" data-group="folder">Folder</button>
+              <button type="button" class="chip" data-group="tag">Tag</button>
+            </div>
+            <div class="chips-row" id="status-filter-row"></div>
+          </div>
+
+          <div id="tasks-container" class="tasks-container"></div>
+        </section>
+
+        <!-- CALENDAR VIEW -->
+        <section id="view-calendar" class="view" aria-label="Calendar">
+          <div class="calendar-split">
+            <div class="panel">
+              <div class="cal-header">
+                <button type="button" class="icon-btn" id="cal-prev" aria-label="Previous month">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <div class="cal-header-center">
+                  <h2 id="cal-month-label">Month Year</h2>
+                  <button type="button" class="btn-soft small" id="cal-today">Today</button>
+                </div>
+                <button type="button" class="icon-btn" id="cal-next" aria-label="Next month">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+              <div class="cal-weekdays">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span class="holiday">Fri</span><span class="holiday">Sat</span>
+              </div>
+              <div id="cal-grid" class="cal-grid"></div>
+              <div id="cal-gcal-bar" class="gcal-bar">
+                <button type="button" class="btn-soft small" id="btn-cal-gcal-connect">+ Connect Google Calendar</button>
+                <button type="button" class="chip hidden" id="btn-cal-gcal-toggle">Google events: Shown</button>
+                <button type="button" class="icon-btn sm hidden" id="btn-cal-gcal-refresh" title="Refresh Google Calendar events" aria-label="Refresh Google Calendar events">↻</button>
+              </div>
+            </div>
+
+            <div class="panel day-agenda-panel">
+              <div class="agenda-header">
+                <div>
+                  <h2 id="agenda-date-label">Selected Day</h2>
+                  <p class="subtitle" id="agenda-count">0 tasks</p>
+                </div>
+                <button type="button" class="btn-primary small" id="btn-agenda-add">+ Add task</button>
+              </div>
+              <div id="agenda-gcal-section" class="gcal-events-section hidden"></div>
+              <div id="agenda-tasks" class="tasks-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- COUNTDOWN VIEW -->
+        <section id="view-countdown" class="view" aria-label="Countdown">
+          <div id="countdown-categories-row" class="chips-row category-strip"></div>
+          <div id="countdown-grid" class="countdown-grid"></div>
+        </section>
+
+        <!-- HABITS VIEW -->
+        <section id="view-habits" class="view" aria-label="Habits">
+          <div class="segmented" role="tablist">
+            <button type="button" class="seg-btn active" id="habits-tab-week" role="tab" aria-selected="true">This Week</button>
+            <button type="button" class="seg-btn" id="habits-tab-cal" role="tab" aria-selected="false">Calendar &amp; Stats</button>
+          </div>
+
+          <div id="habits-week-pane">
+            <div class="habits-meta-row">
+              <div id="habit-categories-row" class="chips-row category-strip"></div>
+              <div class="habit-legend">
+                <span class="legend-item"><i class="tick-mini done">✓</i>Done</span>
+                <span class="legend-item"><i class="tick-mini missed">✕</i>Missed</span>
+                <span class="legend-item"><i class="tick-mini skipped">⏭</i>Skipped</span>
+              </div>
+            </div>
+            <div id="habits-list" class="habits-list"></div>
+          </div>
+
+          <div id="habits-cal-pane" class="hidden">
+            <div class="stats-row four-col">
+              <div class="stat-card static"><span class="stat-label">Rate</span><strong id="hstat-rate">0%</strong></div>
+              <div class="stat-card static"><span class="stat-label">Done</span><strong id="hstat-done">0</strong></div>
+              <div class="stat-card static"><span class="stat-label">Missed</span><strong id="hstat-missed" class="overdue-text">0</strong></div>
+              <div class="stat-card static"><span class="stat-label">Best Streak</span><strong id="hstat-best" class="skipped-text">0d</strong></div>
+            </div>
+            <div class="calendar-split">
+              <div class="panel">
+                <div class="cal-header">
+                  <button type="button" class="icon-btn" id="hcal-prev" aria-label="Previous month">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                  </button>
+                  <h2 id="hcal-month-label">Month Year</h2>
+                  <button type="button" class="icon-btn" id="hcal-next" aria-label="Next month">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                  </button>
+                </div>
+                <div class="cal-weekdays">
+                  <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span class="holiday">F</span><span class="holiday">S</span>
+                </div>
+                <div id="hcal-grid" class="cal-grid"></div>
+              </div>
+              <div class="habits-cal-side">
+                <div class="panel">
+                  <h3 id="hcal-selected-label">Today</h3>
+                  <div id="hcal-day-breakdown" class="breakdown-list"></div>
+                </div>
+                <div class="panel">
+                  <h3>Habit Breakdown</h3>
+                  <div id="hcal-progress-list" class="progress-list"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SETTINGS VIEW -->
+        <section id="view-settings" class="view" aria-label="Settings">
+          <div class="settings-grid">
+            <!-- Folders & Tags Management -->
+            <div class="panel settings-card span-2">
+              <div class="card-head">
+                <h2>Folders &amp; Tags</h2>
+                <div class="row-gap">
+                  <button type="button" class="btn-soft small" id="btn-settings-add-tag">+ Tag</button>
+                  <button type="button" class="btn-primary small" id="btn-settings-add-folder">+ Folder</button>
+                </div>
+              </div>
+              <div class="split-2">
+                <div>
+                  <h3 class="mini-head">Folders</h3>
+                  <div id="settings-folders-list" class="manage-list"></div>
+                </div>
+                <div>
+                  <h3 class="mini-head">Tags</h3>
+                  <div id="settings-tags-list" class="manage-list tags-wrap"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Appearance -->
+            <div class="panel settings-card">
+              <h2>Appearance</h2>
+              <div class="field-group">
+                <span class="field-label">Theme mode</span>
+                <div class="chips-row" id="theme-mode-row">
+                  <button type="button" class="chip" data-theme="oled_dark">OLED Dark</button>
+                  <button type="button" class="chip" data-theme="light">Light</button>
+                  <button type="button" class="chip" data-theme="system">System</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <div class="space-between">
+                  <span class="field-label">Color theme</span>
+                  <span id="accent-label" class="accent-text">Teal</span>
+                </div>
+                <div class="swatch-row" id="accent-swatch-row"></div>
+              </div>
+            </div>
+
+            <!-- Typography -->
+            <div class="panel settings-card">
+              <h2>Typography &amp; Custom Font</h2>
+              <div class="field-group">
+                <label for="font-select" class="field-label">Font family</label>
+                <select id="font-select" class="select-input">
+                  <option value="kalpurush">Kalpurush (Default)</option>
+                  <option value="hind_siliguri">Hind Siliguri</option>
+                  <option value="noto_sans_bengali">Noto Sans Bengali</option>
+                  <option value="plus_jakarta_sans">Plus Jakarta Sans</option>
+                  <option value="jetbrains_mono">JetBrains Mono</option>
+                  <option value="playfair_display">Playfair Display</option>
+                  <option value="system">System Default</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <button type="button" class="btn-soft small" id="btn-import-font">Import custom .ttf / .otf font</button>
+                <input type="file" id="font-file-input" accept=".ttf,.otf,.woff,.woff2" hidden />
+              </div>
+              <div class="field-group">
+                <div class="space-between">
+                  <label for="font-scale-range" class="field-label">Text scale</label>
+                  <span id="font-scale-label" class="accent-text">100%</span>
+                </div>
+                <input type="range" id="font-scale-range" min="0.85" max="1.30" step="0.05" value="1" class="range-input" />
+              </div>
+            </div>
+
+            <!-- Notifications -->
+            <div class="panel settings-card">
+              <h2>Notifications &amp; Reminders</h2>
+              <div class="space-between">
+                <div>
+                  <div class="item-title">Enable reminders</div>
+                  <div class="subtitle" id="notif-permission-label">Browser notification status</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="notif-enabled-toggle" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="field-group">
+                <span class="field-label">Default reminder lead time</span>
+                <div class="chips-row" id="reminder-offset-row">
+                  <button type="button" class="chip" data-offset="0">At deadline</button>
+                  <button type="button" class="chip" data-offset="15">15m before</button>
+                  <button type="button" class="chip" data-offset="60">1h before</button>
+                  <button type="button" class="chip" data-offset="1440">1d before</button>
+                </div>
+              </div>
+              <div class="row-gap">
+                <button type="button" class="btn-soft small" id="btn-notif-permission">Request permission</button>
+                <button type="button" class="btn-soft small" id="btn-notif-test">Send test notification</button>
+              </div>
+            </div>
+
+            <!-- Cloud Sync (Firebase) -->
+            <div class="panel settings-card span-2" id="settings-sync-card">
+              <div class="card-head">
+                <div>
+                  <h2>Cloud Sync (Firebase)</h2>
+                  <p class="subtitle">Real-time auto sync for tasks, folders, tags, countdowns, habits, logs, categories, calendar &amp; theme settings across Web and Android.</p>
+                </div>
+                <span class="sync-status-badge" id="sync-status-badge">
+                  <span class="sync-dot offline" id="sync-status-dot"></span>
+                  <span id="sync-status-text">Local only</span>
+                </span>
+              </div>
+
+              <!-- Signed-out state -->
+              <div id="sync-signed-out" class="sync-box">
+                <div class="space-between" style="flex-wrap: wrap; gap: 12px;">
+                  <div>
+                    <div class="item-title">Use locally or sign in to auto sync</div>
+                    <div class="subtitle" id="sync-env-hint">Sign in with your Google account to sync with the ProTik Android app in real time.</div>
+                  </div>
+                  <button type="button" class="btn-primary" id="btn-google-signin">Sign in with Google</button>
+                </div>
+              </div>
+
+              <!-- Signed-in state -->
+              <div id="sync-signed-in" class="sync-box hidden">
+                <div class="space-between" style="flex-wrap: wrap; gap: 12px;">
+                  <div class="sync-account-row">
+                    <div class="sync-avatar" id="sync-user-avatar" aria-hidden="true">G</div>
+                    <div>
+                      <div class="item-title" id="sync-user-name">Google Account</div>
+                      <div class="subtitle" id="sync-user-email">email@example.com</div>
+                    </div>
+                  </div>
+                  <div class="row-gap">
+                    <button type="button" class="btn-soft small" id="btn-sync-now">Sync now</button>
+                    <button type="button" class="btn-soft danger small" id="btn-google-signout">Sign out</button>
+                  </div>
+                </div>
+
+                <div class="space-between sync-toggle-row">
+                  <div>
+                    <div class="item-title">Auto sync</div>
+                    <div class="subtitle" id="sync-last-time">Automatically pushes edits and receives live updates</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="sync-auto-toggle" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="sync-error-box" class="sync-error hidden" role="alert"></div>
+
+              <!-- Collapsible Firebase Project Config -->
+              <div class="sync-config-wrap">
+                <button type="button" class="btn-text small-pad" id="btn-toggle-fb-config">Configure Firebase project ▾</button>
+                <div id="fb-config-panel" class="fb-config-panel hidden">
+                  <div class="split-2">
+                    <div class="field-group">
+                      <label for="fb-project-id" class="field-label">Project ID</label>
+                      <input type="text" id="fb-project-id" class="text-input" placeholder="gen-lang-client-..." />
+                    </div>
+                    <div class="field-group">
+                      <label for="fb-database-id" class="field-label">Firestore Database ID</label>
+                      <input type="text" id="fb-database-id" class="text-input" placeholder="(default) or named db id" />
+                    </div>
+                    <div class="field-group">
+                      <label for="fb-api-key" class="field-label">Web API Key</label>
+                      <input type="text" id="fb-api-key" class="text-input" placeholder="AIza..." />
+                    </div>
+                    <div class="field-group">
+                      <label for="fb-auth-domain" class="field-label">Auth Domain</label>
+                      <input type="text" id="fb-auth-domain" class="text-input" placeholder="project.firebaseapp.com" />
+                    </div>
+                    <div class="field-group">
+                      <label for="fb-app-id" class="field-label">App ID (optional)</label>
+                      <input type="text" id="fb-app-id" class="text-input" placeholder="1:...:web:..." />
+                    </div>
+                    <div class="field-group">
+                      <label for="fb-sender-id" class="field-label">Messaging Sender ID (optional)</label>
+                      <input type="text" id="fb-sender-id" class="text-input" placeholder="1093..." />
+                    </div>
+                  </div>
+                  <div class="row-gap" style="justify-content: flex-end;">
+                    <button type="button" class="btn-text" id="btn-fb-config-reset">Reset defaults</button>
+                    <button type="button" class="btn-primary small" id="btn-fb-config-save">Save &amp; reconnect</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Google Calendar Integration -->
+            <div class="panel settings-card">
+              <h2>Google Calendar</h2>
+              <div class="space-between">
+                <div>
+                  <div class="item-title">Show Google Calendar events</div>
+                  <div class="subtitle" id="gcal-status-text">Connect your Google account to view events</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="gcal-show-toggle" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div id="gcal-calendars-list" class="gcal-cal-list hidden"></div>
+              <div id="gcal-error-box" class="sync-error hidden" role="alert"></div>
+              <div class="row-gap">
+                <button type="button" class="btn-primary" id="btn-gcal-connect">Connect Google Calendar</button>
+                <button type="button" class="btn-soft small hidden" id="btn-gcal-refresh">Refresh</button>
+                <button type="button" class="btn-soft danger small hidden" id="btn-gcal-disconnect">Disconnect</button>
+              </div>
+            </div>
+
+            <!-- Backup & Restore -->
+            <div class="panel settings-card">
+              <h2>Backup &amp; Restore</h2>
+              <p class="subtitle">Export or import all tasks, folders, tags, countdowns, habits, logs, categories, and settings as a JSON file compatible with the Android app.</p>
+              <div class="row-gap">
+                <button type="button" class="btn-primary" id="btn-export-json">Export JSON</button>
+                <button type="button" class="btn-soft" id="btn-import-json">Import JSON</button>
+                <input type="file" id="import-json-input" accept=".json,application/json,text/plain" hidden />
+              </div>
+            </div>
+
+            <!-- About -->
+            <div class="panel settings-card span-2 about-card">
+              <div class="item-title">ProTik Web v1.0</div>
+              <div class="subtitle">&lt;/&gt; Credit: Shafin Al Asad Protic &lt;/&gt;</div>
+              <a class="accent-text small-link" href="https://www.facebook.com/shafin.protic" target="_blank" rel="noopener noreferrer">www.facebook.com/shafin.protic</a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-card" class="modal-card"></div>
+  </div>
+
+  <!-- Desktop Right-Click Context Menu -->
+  <div id="context-menu" class="context-menu hidden" role="menu"></div>
+
+  <!-- Custom Sunday-First Calendar Date Picker Popover -->
+  <div id="datepicker-popover" class="datepicker-popover hidden" role="dialog" aria-label="Choose date"></div>
+
+  <!-- Toast / Snackbar -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-message"></span>
+    <button type="button" id="toast-action" class="toast-action hidden">Undo</button>
+  </div>
+
+  <script type="module" src="firebase-sync.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
