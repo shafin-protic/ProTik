@@ -202,14 +202,41 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .sidebar-folder-btn .count { margin-left: auto; font-size: 0.74rem; color: var(--muted); }
 
 .sidebar-tag-chip {
-  padding: 3px 9px;
-  border-radius: 8px;
+  padding: 5px 11px;
+  border-radius: 10px;
   background: var(--surface-high);
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.84rem;
+  font-weight: 500;
 }
 .sidebar-tag-chip:hover { color: var(--on-surface); background: var(--surface-highest); }
 .sidebar-tag-chip.active { background: var(--primary-container); color: var(--primary); font-weight: 600; }
+
+.folder-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.folder-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 11px;
+  background: var(--surface-high);
+  color: var(--on-surface);
+  font-size: 0.86rem;
+  font-weight: 500;
+  transition: background 140ms ease, color 140ms ease;
+}
+.folder-quick-btn:hover { background: var(--surface-highest); }
+.folder-quick-btn.active { font-weight: 700; }
+.folder-quick-btn .count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  opacity: 0.78;
+}
 
 .sidebar-spacer { flex: 1; }
 .sidebar-hints {
@@ -662,10 +689,16 @@ html[data-theme="light"] .task-card.skipped:hover { background: rgba(217, 119, 6
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
-  border-radius: 6px;
+  padding: 3px 8px;
+  border-radius: 7px;
   background: var(--surface-high);
-  font-size: 0.72rem;
+  font-size: 0.76rem;
+}
+.meta-pill.tag-pill {
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 .meta-pill.overdue { color: var(--overdue); background: color-mix(in srgb, var(--overdue) 14%, transparent); }
 .meta-pill.today { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
@@ -1123,11 +1156,12 @@ html[data-theme="light"] .task-card.skipped:hover { background: rgba(217, 119, 6
 .tag-manage-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 8px;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 10px;
   background: var(--surface-high);
-  font-size: 0.84rem;
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .field-group { display: flex; flex-direction: column; gap: 6px; }

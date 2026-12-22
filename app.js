@@ -1641,6 +1641,7 @@
     resetQuickDate();
     showToast("Task added");
     renderAll();
+    quickInput.focus();
   }
 
   quickInput.addEventListener("input", () => {
@@ -1982,8 +1983,8 @@
       const c = getTagColor(tn);
       metaChildren.push(
         el("span", {
-          className: "meta-pill",
-          style: { color: c, background: hexAlpha(c, 0.14) },
+          className: "meta-pill tag-pill",
+          style: { color: c, background: hexAlpha(c, 0.18) },
           textContent: `#${tn}`
         })
       );
@@ -2339,14 +2340,56 @@
       if (stat === "COMPLETED") card.classList.toggle("completed-card", completed.length > 0);
     });
 
+    // Quick-select folder buttons
+    const fq = document.getElementById("folder-quick-row");
+    if (fq) {
+      clearChildren(fq);
+      const sortedFolders = [...state.folders].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+      if (sortedFolders.length > 0) {
+        fq.classList.remove("hidden");
+        const allActive = !ui.selectedFolderId;
+        const primaryColor = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2DD4BF";
+        fq.appendChild(
+          el("button", {
+            type: "button",
+            className: "folder-quick-btn" + (allActive ? " active" : ""),
+            style: allActive ? { color: primaryColor, background: hexAlpha(primaryColor, 0.2) } : null,
+            onClick: () => { ui.selectedFolderId = null; renderAll(); }
+          }, [
+            el("span", { textContent: "All" }),
+            el("span", { className: "count", textContent: String(active.length) })
+          ])
+        );
+        sortedFolders.forEach((f) => {
+          const isSel = ui.selectedFolderId === f.id;
+          const cnt = active.filter((t) => t.folderId === f.id).length;
+          const fc = safeHex(f.colorHex, "#2DD4BF");
+          const children = [
+            el("span", { textContent: f.iconKey }),
+            el("span", { textContent: f.name })
+          ];
+          if (cnt > 0) children.push(el("span", { className: "count", textContent: String(cnt) }));
+          fq.appendChild(
+            el("button", {
+              type: "button",
+              className: "folder-quick-btn" + (isSel ? " active" : ""),
+              style: isSel ? { color: fc, background: hexAlpha(fc, 0.22) } : null,
+              onClick: () => {
+                ui.selectedFolderId = isSel ? null : f.id;
+                renderAll();
+              }
+            }, children)
+          );
+        });
+      } else {
+        fq.classList.add("hidden");
+      }
+    }
+
     // Active filter pills
     const af = document.getElementById("active-filters-row");
     clearChildren(af);
     const pills = [];
-    if (ui.selectedFolderId) {
-      const f = getFolder(ui.selectedFolderId);
-      if (f) pills.push({ label: `${f.iconKey} ${f.name} ×`, clear: () => { ui.selectedFolderId = null; } });
-    }
     if (ui.selectedTagName) {
       pills.push({ label: `#${ui.selectedTagName} ×`, clear: () => { ui.selectedTagName = null; } });
     }
