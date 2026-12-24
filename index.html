@@ -57,18 +57,10 @@
 
       <div class="sidebar-section">
         <div class="sidebar-section-header">
-          <span>Folders</span>
-          <button type="button" class="icon-btn tiny" id="btn-sidebar-add-folder" title="New folder" aria-label="New folder">+</button>
-        </div>
-        <div id="sidebar-folders" class="sidebar-filter-list"></div>
-      </div>
-
-      <div class="sidebar-section">
-        <div class="sidebar-section-header">
-          <span>Tags</span>
+          <span>TAGS</span>
           <button type="button" class="icon-btn tiny" id="btn-sidebar-add-tag" title="New tag" aria-label="New tag">+</button>
         </div>
-        <div id="sidebar-tags" class="sidebar-filter-list tags-wrap"></div>
+        <div id="sidebar-tags" class="sidebar-filter-list"></div>
       </div>
 
       <div class="sidebar-spacer"></div>
@@ -118,16 +110,17 @@
       <div class="content-scroll">
         <!-- TASKS VIEW -->
         <section id="view-tasks" class="view active" aria-label="Tasks">
-          <!-- Fast Quick-Add Bar with @folder, #tag, !priority autocomplete -->
+          <!-- Fast Quick-Add Bar with #tag, !5 stars, ~date autocomplete -->
           <div class="quick-add-wrap">
             <div class="quick-add-bar">
               <span class="quick-add-icon" aria-hidden="true">+</span>
               <input
                 type="text"
                 id="quick-add-input"
-                placeholder="Quick add task… try @folder  #tag  !high  ~date  (Enter to save)"
+                placeholder="Quick add task… try #tag  !5  ~date  (Enter to save)"
                 autocomplete="off"
               />
+              <div id="quick-add-stars" class="quick-add-stars" aria-label="Priority stars"></div>
               <button type="button" id="quick-add-date-btn" class="pill-date-btn" title="Pick date (~)" aria-label="Pick deadline date">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
                 <span id="quick-add-date-label">Pick date</span>
@@ -159,8 +152,8 @@
             </button>
           </div>
 
-          <!-- Quick-select Folders Buttons -->
-          <div id="folder-quick-row" class="folder-quick-row hidden"></div>
+          <!-- Quick-select TAGS Buttons -->
+          <div id="folder-quick-row" class="folder-quick-row hidden" aria-label="Quick TAGS filter"></div>
 
           <!-- Active Filters Row -->
           <div id="active-filters-row" class="chips-row hidden"></div>
@@ -170,8 +163,7 @@
             <div class="chips-row" id="group-by-row">
               <span class="row-label">Group:</span>
               <button type="button" class="chip" data-group="date">Date</button>
-              <button type="button" class="chip" data-group="folder">Folder</button>
-              <button type="button" class="chip" data-group="tag">Tag</button>
+              <button type="button" class="chip" data-group="tag">TAGS</button>
             </div>
             <div class="chips-row" id="status-filter-row"></div>
           </div>
@@ -285,25 +277,16 @@
         <!-- SETTINGS VIEW -->
         <section id="view-settings" class="view" aria-label="Settings">
           <div class="settings-grid">
-            <!-- Folders & Tags Management -->
+            <!-- TAGS Management -->
             <div class="panel settings-card span-2">
               <div class="card-head">
-                <h2>Folders &amp; Tags</h2>
-                <div class="row-gap">
-                  <button type="button" class="btn-soft small" id="btn-settings-add-tag">+ Tag</button>
-                  <button type="button" class="btn-primary small" id="btn-settings-add-folder">+ Folder</button>
-                </div>
-              </div>
-              <div class="split-2">
                 <div>
-                  <h3 class="mini-head">Folders</h3>
-                  <div id="settings-folders-list" class="manage-list"></div>
+                  <h2>TAGS</h2>
+                  <p class="subtitle">Organize tasks with custom names, colors &amp; emoji icons</p>
                 </div>
-                <div>
-                  <h3 class="mini-head">Tags</h3>
-                  <div id="settings-tags-list" class="manage-list tags-wrap"></div>
-                </div>
+                <button type="button" class="btn-primary small" id="btn-settings-add-tag">+ Tag</button>
               </div>
+              <div id="settings-tags-list" class="tag-manager-grid"></div>
             </div>
 
             <!-- Appearance -->
@@ -387,7 +370,7 @@
               <div class="card-head">
                 <div>
                   <h2>Cloud Sync (Firebase)</h2>
-                  <p class="subtitle">Real-time auto sync for tasks, folders, tags, countdowns, habits, logs, categories, calendar &amp; theme settings across Web and Android.</p>
+                  <p class="subtitle">Real-time auto sync for tasks, tags, countdowns, habits, logs, categories, calendar &amp; theme settings across Web and Android.</p>
                 </div>
                 <span class="sync-status-badge" id="sync-status-badge">
                   <span class="sync-dot offline" id="sync-status-dot"></span>
@@ -499,7 +482,7 @@
             <!-- Backup & Restore -->
             <div class="panel settings-card">
               <h2>Backup &amp; Restore</h2>
-              <p class="subtitle">Export or import all tasks, folders, tags, countdowns, habits, logs, categories, and settings as a JSON file compatible with the Android app.</p>
+              <p class="subtitle">Export or import all tasks, tags, countdowns, habits, logs, categories, and settings as a JSON file compatible with the Android app.</p>
               <div class="row-gap">
                 <button type="button" class="btn-primary" id="btn-export-json">Export JSON</button>
                 <button type="button" class="btn-soft" id="btn-import-json">Import JSON</button>

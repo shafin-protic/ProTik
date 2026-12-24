@@ -1589,3 +1589,149 @@ html[data-theme="light"] .datepicker-popover {
 @media (max-width: 540px) {
   .stats-row.four-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 5-Star Priority Rating */
+.star-rating-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+.star-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: color-mix(in srgb, var(--muted) 65%, transparent);
+  background: transparent;
+  transition: transform 0.12s, color 0.12s, background 0.12s;
+  cursor: pointer;
+}
+.star-btn:hover {
+  background: var(--surface-highest);
+  transform: scale(1.08);
+}
+.star-btn.filled {
+  color: #fbbf24;
+}
+.star-btn.filled.high {
+  color: #f97316;
+}
+.star-rating-label {
+  margin-left: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.star-rating-label.active { color: #fbbf24; }
+.star-rating-label.high { color: #f97316; }
+
+.quick-add-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+.quick-add-stars .star-btn {
+  width: 24px;
+  height: 28px;
+  font-size: 0.98rem;
+  border-radius: 6px;
+}
+
+.meta-pill.star-badge {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  letter-spacing: 0.03em;
+  font-size: 0.76rem;
+  padding: 2px 7px;
+}
+.meta-pill.star-badge.high {
+  background: rgba(249, 115, 22, 0.16);
+  color: #f97316;
+}
+
+/* Customizable TAGS Manager & Quick Buttons */
+.tag-manager-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.tag-manager-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-high);
+  border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s;
+}
+.tag-manager-card:hover {
+  background: var(--surface-highest);
+}
+.tag-manager-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+.tag-manager-info {
+  flex: 1;
+  min-width: 0;
+}
+.tag-manager-name {
+  font-weight: 700;
+  font-size: 0.94rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-manager-meta {
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.tag-manager-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.sidebar-tag-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--on-surface-variant);
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+.sidebar-tag-row-btn:hover { background: var(--surface-highest); color: var(--on-surface); }
+.sidebar-tag-row-btn.active { font-weight: 700; }
+.sidebar-tag-row-btn .count {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.task-card.star-5 { border-left: 3px solid #f97316; }
+.task-card.star-3, .task-card.star-4 { border-left: 3px solid #fbbf24; }
+.task-card.star-1, .task-card.star-2 { border-left: 3px solid #38bdf8; }
+@media (max-width: 720px) {
+  .quick-add-bar { flex-wrap: wrap; }
+  .quick-add-stars { order: 3; }
+}
+

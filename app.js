@@ -309,6 +309,108 @@
     return "NONE";
   }
 
+  const TAG_EMOJIS = ["🏷️", ...FOLDER_EMOJIS.filter((e) => e !== "📁")];
+  const MIGRATION_KEY = "protik_folders_migrated_to_tags_v1";
+
+  function normalizeStarRating(raw, fallbackPriority) {
+    if (raw !== undefined && raw !== null && raw !== "" && Number.isFinite(Number(raw))) {
+      return Math.min(5, Math.max(0, Math.round(Number(raw))));
+    }
+    const p = String(fallbackPriority || "").toUpperCase();
+    if (p === "HIGH") return 5;
+    if (p === "MEDIUM") return 3;
+    if (p === "LOW") return 1;
+    return 0;
+  }
+
+  function starsToPriority(stars) {
+    const n = Math.min(5, Math.max(0, Math.round(Number(stars) || 0)));
+    if (n >= 4) return "HIGH";
+    if (n === 3) return "MEDIUM";
+    if (n >= 1) return "LOW";
+    return "NONE";
+  }
+
+  function effectiveStars(task) {
+    if (!task) return 0;
+    return normalizeStarRating(task.starRating, task.priority);
+  }
+
+  function starRatingLabel(stars) {
+    const n = Math.min(5, Math.max(0, Math.round(Number(stars) || 0)));
+    if (n === 5) return "5★ Urgent";
+    if (n === 4) return "4★ High";
+    if (n === 3) return "3★ Medium";
+    if (n === 2) return "2★ Low";
+    if (n === 1) return "1★ Minimal";
+    return "No priority";
+  }
+
+  function createStarRatingBar(initialStars, onChange, opts) {
+    const compact = Boolean(opts && opts.compact);
+    const showLabel = !(opts && opts.showLabel === false) && !compact;
+    let current = Math.min(5, Math.max(0, Math.round(Number(initialStars) || 0)));
+    const wrap = el("div", { className: compact ? "star-rating-bar compact" : "star-rating-bar", role: "radiogroup", "aria-label": "Priority stars" });
+    const btns = [];
+    let labelEl = null;
+
+    function syncVisual() {
+      btns.forEach((btn, idx) => {
+        const starVal = idx + 1;
+        const filled = starVal <= current;
+        btn.className = "star-btn" + (filled ? " filled" : "") + (filled && current === 5 ? " high" : "");
+        btn.textContent = filled ? "★" : "☆";
+        btn.setAttribute("aria-checked", starVal === current ? "true" : "false");
+        btn.title = `${starVal} star${starVal > 1 ? "s" : ""}${starVal === current ? " (click to clear)" : ""}`;
+      });
+      if (labelEl) {
+        labelEl.textContent = starRatingLabel(current);
+        labelEl.className = "star-rating-label" + (current === 5 ? " high" : (current > 0 ? " active" : ""));
+      }
+    }
+
+    for (let s = 1; s <= 5; s++) {
+      const btn = el("button", {
+        type: "button",
+        className: "star-btn",
+        role: "radio",
+        "aria-label": `${s} star${s > 1 ? "s" : ""}`,
+        onClick: (e) => {
+          e.preventDefault();
+          current = current === s ? 0 : s;
+          syncVisual();
+          if (typeof onChange === "function") onChange(current);
+        }
+      }, "☆");
+      btns.push(btn);
+      wrap.appendChild(btn);
+    }
+
+    if (showLabel) {
+      labelEl = el("span", { className: "star-rating-label" });
+      wrap.appendChild(labelEl);
+    }
+    syncVisual();
+
+    return {
+      el: wrap,
+      getValue: () => current,
+      setValue: (next) => {
+        current = Math.min(5, Math.max(0, Math.round(Number(next) || 0)));
+        syncVisual();
+      }
+    };
+  }
+
+  function sortTagsList(list) {
+    return [...(Array.isArray(list) ? list : [])].sort((a, b) => {
+      const sa = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : 0;
+      const sb = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+      if (sa !== sb) return sa - sb;
+      return String(a.name || "").toLowerCase().localeCompare(String(b.name || "").toLowerCase());
+    });
+  }
+
   function priorityRank(p) {
     if (p === "HIGH") return 0;
     if (p === "MEDIUM") return 1;
@@ -341,20 +443,20 @@
     };
   }
 
-  function seedStarterFolders() {
+  function seedStarterTags() {
     const now = Date.now();
     return [
-      { id: "folder_office", name: "Office", colorHex: "#38BDF8", iconKey: "💼", sortOrder: 0, createdAtMs: now, updatedAtMs: now },
-      { id: "folder_personal", name: "Personal", colorHex: "#2DD4BF", iconKey: "🏠", sortOrder: 1, createdAtMs: now, updatedAtMs: now },
-      { id: "folder_errands", name: "Errands", colorHex: "#F59E0B", iconKey: "🛒", sortOrder: 2, createdAtMs: now, updatedAtMs: now }
+      { id: "tag_office", name: "Office", colorHex: "#38BDF8", iconKey: "💼", sortOrder: 0, createdAtMs: now, updatedAtMs: now },
+      { id: "tag_personal", name: "Personal", colorHex: "#2DD4BF", iconKey: "👤", sortOrder: 1, createdAtMs: now, updatedAtMs: now },
+      { id: "tag_errands", name: "Errands", colorHex: "#F59E0B", iconKey: "🛒", sortOrder: 2, createdAtMs: now, updatedAtMs: now }
     ];
   }
 
   function createEmptyState() {
     return {
       preferences: defaultPreferences(),
-      folders: seedStarterFolders(),
-      tags: [],
+      folders: [],
+      tags: seedStarterTags(),
       tasks: [],
       countdownCategories: [],
       countdowns: [],
@@ -364,12 +466,97 @@
     };
   }
 
+  function migrateFoldersToTagsIfNeeded(st) {
+    if (!st || typeof st !== "object") return st;
+    if (st.preferences && st.preferences.groupBy === "folder") {
+      st.preferences.groupBy = "tag";
+    }
+    const alreadyMigrated = (() => {
+      try { return localStorage.getItem(MIGRATION_KEY) === "1"; } catch (_e) { return false; }
+    })();
+    const hasFolders = Array.isArray(st.folders) && st.folders.length > 0;
+    let changed = false;
+
+    if (hasFolders && !alreadyMigrated) {
+      const folderById = new Map();
+      const tagByLow = new Map();
+      st.tags = Array.isArray(st.tags) ? st.tags : [];
+      st.tags.forEach((t) => tagByLow.set(String(t.name || "").toLowerCase(), t));
+      let nextOrder = st.tags.reduce((mx, t) => Math.max(mx, Number(t.sortOrder) || 0), -1) + 1;
+
+      st.folders.forEach((f) => {
+        const cleanName = String(f.name || "").trim().replace(/^#+/, "").slice(0, 32);
+        if (!cleanName) return;
+        folderById.set(f.id, cleanName);
+        const low = cleanName.toLowerCase();
+        const existingTag = tagByLow.get(low);
+        if (existingTag) {
+          if (!existingTag.iconKey || existingTag.iconKey === "🏷️") {
+            existingTag.iconKey = String(f.iconKey || "🏷️").trim().slice(0, 32) || "🏷️";
+          }
+          if (!existingTag.colorHex && f.colorHex) existingTag.colorHex = safeHex(f.colorHex, "#818CF8");
+        } else {
+          const now = Date.now();
+          const newTag = {
+            id: uid(),
+            name: cleanName,
+            colorHex: safeHex(f.colorHex, "#818CF8"),
+            iconKey: String(f.iconKey || "🏷️").trim().slice(0, 32) || "🏷️",
+            sortOrder: nextOrder++,
+            createdAtMs: Number(f.createdAtMs) > 0 ? Number(f.createdAtMs) : now,
+            updatedAtMs: now
+          };
+          st.tags.push(newTag);
+          tagByLow.set(low, newTag);
+        }
+        changed = true;
+      });
+
+      (st.tasks || []).forEach((task) => {
+        if (task.folderId && folderById.has(task.folderId)) {
+          const fn = folderById.get(task.folderId);
+          task.tags = Array.isArray(task.tags) ? task.tags : [];
+          if (!task.tags.some((tn) => tn.toLowerCase() === fn.toLowerCase())) {
+            task.tags.push(fn);
+          }
+          task.folderId = "";
+          changed = true;
+        }
+      });
+
+      st.folders = [];
+      try { localStorage.setItem(MIGRATION_KEY, "1"); } catch (_e) { /* ignore */ }
+    } else if (!alreadyMigrated) {
+      try { localStorage.setItem(MIGRATION_KEY, "1"); } catch (_e) { /* ignore */ }
+    }
+
+    if (st.tags.length === 0 && (st.tasks || []).length === 0) {
+      st.tags = seedStarterTags();
+      changed = true;
+    }
+
+    if (changed) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          app: "DayMark",
+          schemaVersion: SCHEMA_VERSION,
+          exportedAtMillis: Date.now(),
+          ...st
+        }));
+      } catch (_e) { /* ignore */ }
+    }
+    return st;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createEmptyState();
+      if (!raw) {
+        try { localStorage.setItem(MIGRATION_KEY, "1"); } catch (_e) { /* ignore */ }
+        return createEmptyState();
+      }
       const parsed = JSON.parse(raw);
-      return sanitizeBackupObject(parsed, { allowEmptyFolders: true });
+      return migrateFoldersToTagsIfNeeded(sanitizeBackupObject(parsed, { allowEmptyFolders: true }));
     } catch (_err) {
       return createEmptyState();
     }
@@ -492,7 +679,8 @@
     const fontScale = Number.isFinite(scaleNum) ? Math.min(1.3, Math.max(0.85, scaleNum)) : 1.0;
     const remOff = Number(p.defaultReminderOffsetMinutes);
     const defaultReminderOffsetMinutes = Number.isFinite(remOff) ? Math.min(10080, Math.max(0, Math.round(remOff))) : 0;
-    const groupBy = ["date", "folder", "tag"].includes(p.groupBy) ? p.groupBy : "date";
+    const groupByRaw = ["date", "folder", "tag"].includes(p.groupBy) ? p.groupBy : "date";
+    const groupBy = groupByRaw === "folder" ? "tag" : groupByRaw;
 
     const customHexRaw = typeof p.customAccentHex === "string" ? p.customAccentHex.trim() : "";
     const customAccentHex = /^#[0-9A-Fa-f]{6}$/.test(customHexRaw) ? customHexRaw.toUpperCase() : null;
@@ -539,20 +727,22 @@
 
     const tags = [];
     if (Array.isArray(root && root.tags)) {
-      for (const t of root.tags) {
-        if (!t || typeof t !== "object") continue;
+      root.tags.forEach((t, idx) => {
+        if (!t || typeof t !== "object") return;
         const name = String(t.name || "").trim().replace(/^#+/, "").slice(0, 32);
-        if (!name) continue;
+        if (!name) return;
         const created = Number(t.createdAtMs) > 0 ? Number(t.createdAtMs) : now;
         const updated = Number(t.updatedAtMs) > 0 ? Number(t.updatedAtMs) : created;
         tags.push({
           id: String(t.id || "").trim().slice(0, 128) || uid(),
           name,
           colorHex: safeHex(t.colorHex, "#818CF8"),
+          iconKey: String(t.iconKey || "🏷️").trim().slice(0, 32) || "🏷️",
+          sortOrder: Number.isFinite(Number(t.sortOrder)) ? Math.min(10000, Math.max(0, Math.round(Number(t.sortOrder)))) : idx,
           createdAtMs: created,
           updatedAtMs: updated
         });
-      }
+      });
     }
 
     const tasks = [];
@@ -578,6 +768,7 @@
         const created = Number(t.createdAtMs) > 0 ? Number(t.createdAtMs) : now;
         const updated = Number(t.updatedAtMs) > 0 ? Number(t.updatedAtMs) : created;
         const taskRem = Number(t.reminderOffsetMinutes);
+        const starRating = normalizeStarRating(t.starRating, t.priority);
         tasks.push({
           id: String(t.id || "").trim().slice(0, 128) || uid(),
           title,
@@ -586,7 +777,8 @@
           tags: taskTags,
           dueDateMillis,
           hasDueTime: dueDateMillis !== null && Boolean(t.hasDueTime),
-          priority: normalizePriority(t.priority),
+          priority: starsToPriority(starRating),
+          starRating,
           status: normalizeStatus(t.status),
           reminderEnabled: dueDateMillis !== null && Boolean(t.reminderEnabled),
           reminderOffsetMinutes: Number.isFinite(taskRem) ? Math.min(10080, Math.max(0, Math.round(taskRem))) : 0,
@@ -698,7 +890,6 @@
   function backupSummary(b) {
     const parts = [
       `${b.tasks.length} ${b.tasks.length === 1 ? "task" : "tasks"}`,
-      `${b.folders.length} ${b.folders.length === 1 ? "folder" : "folders"}`,
       `${b.tags.length} ${b.tags.length === 1 ? "tag" : "tags"}`,
       `${b.countdowns.length} ${b.countdowns.length === 1 ? "countdown" : "countdowns"}`,
       `${b.habits.length} ${b.habits.length === 1 ? "habit" : "habits"}`
@@ -1325,10 +1516,19 @@
     return state.folders.find((f) => f.id === id) || null;
   }
 
-  function getTagColor(name) {
+  function getTagObj(name) {
     const low = String(name || "").toLowerCase();
-    const found = state.tags.find((t) => t.name.toLowerCase() === low);
+    return state.tags.find((t) => t.name.toLowerCase() === low) || null;
+  }
+
+  function getTagColor(name) {
+    const found = getTagObj(name);
     return found ? safeHex(found.colorHex, "#818CF8") : "#818CF8";
+  }
+
+  function getTagIcon(name) {
+    const found = getTagObj(name);
+    return (found && found.iconKey) ? found.iconKey : "🏷️";
   }
 
   function ensureTagExists(name) {
@@ -1337,10 +1537,13 @@
     const exists = state.tags.some((t) => t.name.toLowerCase() === clean.toLowerCase());
     if (!exists) {
       const now = Date.now();
+      const nextSort = state.tags.reduce((mx, t) => Math.max(mx, Number(t.sortOrder) || 0), -1) + 1;
       const newTag = {
         id: uid(),
         name: clean,
         colorHex: SWATCH_COLORS[state.tags.length % SWATCH_COLORS.length],
+        iconKey: "🏷️",
+        sortOrder: nextSort,
         createdAtMs: now,
         updatedAtMs: now
       };
@@ -1422,36 +1625,30 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Smart Quick-Add Parser (@folder, #tag, !priority)
+  // Smart Quick-Add Parser (#tag, !1-5 stars, ~date)
   // ---------------------------------------------------------------------------
   function parseQuickAdd(raw) {
     let text = String(raw || "");
-    let folderId = ui.selectedFolderId || "";
     const tags = [];
-    let priority = "NONE";
+    if (ui.selectedTagName && !text.includes("#")) {
+      tags.push(ui.selectedTagName);
+    }
+    let starRating = null;
 
-    // Priority tokens: !high, !med, !medium, !low, !1, !2, !3
-    text = text.replace(/(^|\s)!([a-zA-Z0-9]+)/g, (match, pre, tok) => {
+    // Star priority tokens: !5, !4, !3, !2, !1, !0, !high, !urgent, !med, !low, !none
+    text = text.replace(/(^|\s)!([a-zA-Z0-9!]+)/g, (match, pre, tok) => {
       const low = tok.toLowerCase();
-      if (low === "high" || low === "h" || low === "1") { priority = "HIGH"; return pre; }
-      if (low === "med" || low === "medium" || low === "m" || low === "2") { priority = "MEDIUM"; return pre; }
-      if (low === "low" || low === "l" || low === "3") { priority = "LOW"; return pre; }
+      if (low === "5" || low === "urgent" || low === "high" || low === "h" || low === "p1" || low === "!") { starRating = 5; return pre; }
+      if (low === "4") { starRating = 4; return pre; }
+      if (low === "3" || low === "med" || low === "medium" || low === "normal" || low === "m" || low === "p2") { starRating = 3; return pre; }
+      if (low === "2") { starRating = 2; return pre; }
+      if (low === "1" || low === "low" || low === "l" || low === "p3") { starRating = 1; return pre; }
+      if (low === "0" || low === "none" || low === "clear") { starRating = 0; return pre; }
       return match;
     });
 
-    // Folder tokens: @folder
-    text = text.replace(/(^|\s)@([^\s@#]+)/g, (match, pre, tok) => {
-      const low = tok.toLowerCase();
-      const found = state.folders.find((f) => f.name.toLowerCase().replace(/\s+/g, "") === low || f.name.toLowerCase().startsWith(low));
-      if (found) {
-        folderId = found.id;
-        return pre;
-      }
-      return match;
-    });
-
-    // Tag tokens: #tag
-    text = text.replace(/(^|\s)#([^\s@#]+)/g, (_match, pre, tok) => {
+    // Tag tokens: #tag (and @tag accepted as alias)
+    text = text.replace(/(^|\s)[#@]([^\s#@]+)/g, (_match, pre, tok) => {
       const clean = tok.trim().slice(0, 32);
       if (clean && !tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
         tags.push(clean);
@@ -1460,7 +1657,7 @@
     });
 
     const title = text.replace(/\s+/g, " ").trim();
-    return { title, folderId, tags, priority };
+    return { title, tags, starRating };
   }
 
   const quickInput = document.getElementById("quick-add-input");
@@ -1468,6 +1665,9 @@
   const quickDateBtn = document.getElementById("quick-add-date-btn");
   const quickDateLabel = document.getElementById("quick-add-date-label");
   const quickSuggestions = document.getElementById("quick-suggestions");
+  const quickStarsHost = document.getElementById("quick-add-stars");
+  const quickStarsBar = createStarRatingBar(0, null, { compact: true, showLabel: false });
+  if (quickStarsHost) quickStarsHost.appendChild(quickStarsBar.el);
 
   function setQuickDate(dayKey, isExplicit) {
     quickDateInput.value = dayKey || toDayKey(Date.now());
@@ -1543,26 +1743,26 @@
     const startIdx = before.length - query.length - 1;
     let items = [];
 
-    if (trigger === "@") {
-      items = state.folders
-        .filter((f) => !query || f.name.toLowerCase().includes(query))
+    if (trigger === "#" || trigger === "@") {
+      const tagMap = new Map();
+      sortTagsList(state.tags).forEach((t) => tagMap.set(t.name.toLowerCase(), { name: t.name, icon: t.iconKey || "🏷️" }));
+      state.tasks.forEach((t) => t.tags.forEach((tn) => {
+        if (!tagMap.has(tn.toLowerCase())) tagMap.set(tn.toLowerCase(), { name: tn, icon: "🏷️" });
+      }));
+      items = Array.from(tagMap.values())
+        .filter((t) => !query || t.name.toLowerCase().includes(query))
         .slice(0, 8)
-        .map((f) => ({ label: `${f.iconKey} ${f.name}`, hint: "Folder", insert: `@${f.name.replace(/\s+/g, "")} ` }));
-    } else if (trigger === "#") {
-      const tagSet = new Set(state.tags.map((t) => t.name));
-      state.tasks.forEach((t) => t.tags.forEach((tn) => tagSet.add(tn)));
-      items = Array.from(tagSet)
-        .filter((n) => !query || n.toLowerCase().includes(query))
-        .slice(0, 8)
-        .map((n) => ({ label: `#${n}`, hint: "Tag", insert: `#${n} ` }));
-      if (query && !items.some((i) => i.label.toLowerCase() === "#" + query)) {
-        items.unshift({ label: `Create #${match[2]}`, hint: "New tag", insert: `#${match[2]} ` });
+        .map((t) => ({ label: `${t.icon} #${t.name}`, hint: "Tag", insert: `#${t.name} ` }));
+      if (query && !items.some((i) => i.insert.trim().toLowerCase() === "#" + query)) {
+        items.unshift({ label: `🏷️ Create #${match[2]}`, hint: "New tag", insert: `#${match[2]} ` });
       }
     } else if (trigger === "!") {
       items = [
-        { label: "High", hint: "!high", insert: "!high " },
-        { label: "Medium", hint: "!med", insert: "!med " },
-        { label: "Low", hint: "!low", insert: "!low " }
+        { label: "★★★★★ Urgent", hint: "!5", insert: "!5 " },
+        { label: "★★★★☆ High", hint: "!4", insert: "!4 " },
+        { label: "★★★☆☆ Medium", hint: "!3", insert: "!3 " },
+        { label: "★★☆☆☆ Low", hint: "!2", insert: "!2 " },
+        { label: "★☆☆☆☆ Minimal", hint: "!1", insert: "!1 " }
       ].filter((x) => !query || x.label.toLowerCase().includes(query) || x.hint.includes(query));
     }
 
@@ -1617,16 +1817,18 @@
     const dueKey = quickDateInput.value || toDayKey(Date.now());
     const { millis, hasDueTime } = combineDateAndTime(dueKey, "");
     const now = Date.now();
+    const starRating = parsed.starRating !== null ? parsed.starRating : quickStarsBar.getValue();
     parsed.tags.forEach(ensureTagExists);
     const newTask = {
       id: uid(),
       title,
       notes: "",
-      folderId: parsed.folderId,
+      folderId: "",
       tags: parsed.tags,
       dueDateMillis: millis,
       hasDueTime,
-      priority: parsed.priority,
+      priority: starsToPriority(starRating),
+      starRating,
       status: "ACTIVE",
       reminderEnabled: false,
       reminderOffsetMinutes: state.preferences.defaultReminderOffsetMinutes,
@@ -1637,6 +1839,7 @@
     saveState();
     if (window.DayMarkCloud) window.DayMarkCloud.upsertTask(newTask);
     quickInput.value = "";
+    quickStarsBar.setValue(0);
     closeQuickSuggestions();
     resetQuickDate();
     showToast("Task added");
@@ -1700,12 +1903,12 @@
     const dueKey = quickDateInput.value || toDayKey(Date.now());
     openTaskEditorModal(null, {
       title: parsed.title,
-      folderId: parsed.folderId,
       tags: parsed.tags,
-      priority: parsed.priority,
+      starRating: parsed.starRating !== null ? parsed.starRating : quickStarsBar.getValue(),
       dueDayKey: dueKey,
       onSaved: () => {
         quickInput.value = "";
+        quickStarsBar.setValue(0);
         resetQuickDate();
       }
     });
@@ -1749,7 +1952,10 @@
     } else if (ui.tab === "habits") {
       openHabitEditorModal(null);
     } else {
-      openTaskEditorModal(null, { dueDayKey: toDayKey(Date.now()), folderId: ui.selectedFolderId || "" });
+      openTaskEditorModal(null, {
+        dueDayKey: toDayKey(Date.now()),
+        tags: ui.selectedTagName ? [ui.selectedTagName] : []
+      });
     }
   });
 
@@ -1786,7 +1992,7 @@
     if (ui.tab === "calendar") sub = formatFullDate(fromDayKey(ui.calSelectedDayKey));
     else if (ui.tab === "countdown") sub = `${state.countdowns.length} upcoming ${state.countdowns.length === 1 ? "event" : "events"}`;
     else if (ui.tab === "habits") sub = `${state.habits.length} tracked ${state.habits.length === 1 ? "habit" : "habits"}`;
-    else if (ui.tab === "settings") sub = "Preferences, folders, tags & JSON backup";
+    else if (ui.tab === "settings") sub = "Preferences, TAGS & JSON backup";
     document.getElementById("page-subtitle").textContent = sub;
 
     const addBtn = document.getElementById("btn-primary-add");
@@ -1804,50 +2010,24 @@
       v.classList.toggle("active", v.id === `view-${ui.tab}`);
     });
 
-    // Sidebar Folders
-    const sf = document.getElementById("sidebar-folders");
-    clearChildren(sf);
-    const sortedFolders = [...state.folders].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    sortedFolders.forEach((f) => {
-      const cnt = state.tasks.filter((t) => t.status === "ACTIVE" && t.folderId === f.id).length;
-      sf.appendChild(
-        el("button", {
-          type: "button",
-          className: "sidebar-folder-btn" + (ui.selectedFolderId === f.id ? " active" : ""),
-          onClick: () => {
-            ui.selectedFolderId = ui.selectedFolderId === f.id ? null : f.id;
-            ui.tab = "tasks";
-            renderAll();
-          },
-          onContextMenu: (e) => {
-            e.preventDefault();
-            openContextMenu(e.clientX, e.clientY, [
-              { label: "Edit folder", icon: "✏️", onClick: () => openFolderEditorModal(f) },
-              { label: "Delete folder", icon: "🗑️", danger: true, onClick: () => deleteFolder(f) }
-            ]);
-          }
-        }, [
-          el("span", { textContent: f.iconKey }),
-          el("span", { textContent: f.name, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
-          el("span", { className: "count", textContent: String(cnt) })
-        ])
-      );
-    });
-
-    // Sidebar Tags
+    // Sidebar TAGS (folder-style customizable list)
     const st = document.getElementById("sidebar-tags");
     clearChildren(st);
-    const allTags = [...state.tags];
+    const allTags = sortTagsList(state.tags);
     if (allTags.length === 0) {
       st.appendChild(el("span", { className: "subtitle", textContent: "No tags yet", style: { fontSize: "0.74rem", padding: "2px 4px" } }));
     } else {
       allTags.forEach((t) => {
+        const cnt = state.tasks.filter((task) => task.status === "ACTIVE" && task.tags.some((tn) => tn.toLowerCase() === t.name.toLowerCase())).length;
+        const tc = safeHex(t.colorHex, "#818CF8");
+        const isSel = Boolean(ui.selectedTagName && ui.selectedTagName.toLowerCase() === t.name.toLowerCase());
         st.appendChild(
           el("button", {
             type: "button",
-            className: "sidebar-tag-chip" + (ui.selectedTagName && ui.selectedTagName.toLowerCase() === t.name.toLowerCase() ? " active" : ""),
+            className: "sidebar-tag-row-btn" + (isSel ? " active" : ""),
+            style: isSel ? { color: tc, background: hexAlpha(tc, 0.2) } : null,
             onClick: () => {
-              ui.selectedTagName = (ui.selectedTagName && ui.selectedTagName.toLowerCase() === t.name.toLowerCase()) ? null : t.name;
+              ui.selectedTagName = isSel ? null : t.name;
               ui.tab = "tasks";
               renderAll();
             },
@@ -1858,21 +2038,24 @@
                 { label: "Delete tag", icon: "🗑️", danger: true, onClick: () => deleteTag(t) }
               ]);
             }
-          }, `#${t.name}`)
+          }, [
+            el("span", { textContent: t.iconKey || "🏷️" }),
+            el("span", { textContent: `#${t.name}`, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
+            el("span", { className: "count", textContent: String(cnt) })
+          ])
         );
       });
     }
   }
 
-  document.getElementById("btn-sidebar-add-folder").addEventListener("click", () => openFolderEditorModal(null));
-  document.getElementById("btn-sidebar-add-tag").addEventListener("click", () => openTagEditorModal(null));
+  const sidebarAddTagBtn = document.getElementById("btn-sidebar-add-tag");
+  if (sidebarAddTagBtn) sidebarAddTagBtn.addEventListener("click", () => openTagEditorModal(null));
 
   // ---------------------------------------------------------------------------
   // Render: Tasks View
   // ---------------------------------------------------------------------------
   function taskMatchesFilters(task) {
     if (ui.statusFilter !== "ALL" && task.status !== ui.statusFilter) return false;
-    if (ui.selectedFolderId && task.folderId !== ui.selectedFolderId) return false;
     if (ui.selectedTagName) {
       const target = ui.selectedTagName.toLowerCase();
       if (!task.tags.some((t) => t.toLowerCase() === target)) return false;
@@ -1889,11 +2072,9 @@
     }
     const q = ui.searchQuery.trim().toLowerCase();
     if (q) {
-      const folder = getFolder(task.folderId);
       const hay = [
         task.title,
         task.notes,
-        folder ? folder.name : "",
         task.tags.map((t) => "#" + t).join(" "),
         Array.isArray(task.subtasks) ? task.subtasks.map((st) => st.title).join(" ") : ""
       ].join(" ").toLowerCase();
@@ -1904,13 +2085,16 @@
 
   function sortTasks(list) {
     return [...list].sort((a, b) => {
-      const da = a.dueDateMillis === null || a.dueDateMillis === undefined ? Number.MAX_SAFE_INTEGER : a.dueDateMillis;
-      const db = b.dueDateMillis === null || b.dueDateMillis === undefined ? Number.MAX_SAFE_INTEGER : b.dueDateMillis;
-      if (da !== db) return da - db;
-      const pa = priorityRank(a.priority);
-      const pb = priorityRank(b.priority);
-      if (pa !== pb) return pa - pb;
-      return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+      const aNoDate = a.dueDateMillis === null || a.dueDateMillis === undefined;
+      const bNoDate = b.dueDateMillis === null || b.dueDateMillis === undefined;
+      if (aNoDate !== bNoDate) return aNoDate ? 1 : -1;
+      if (!aNoDate && !bNoDate && a.dueDateMillis !== b.dueDateMillis) {
+        return b.dueDateMillis - a.dueDateMillis; // New date → Old date
+      }
+      const sa = effectiveStars(a);
+      const sb = effectiveStars(b);
+      if (sa !== sb) return sb - sa; // High stars → Low stars
+      return (b.createdAtMs || 0) - (a.createdAtMs || 0);
     });
   }
 
@@ -1919,7 +2103,7 @@
     const isMuted = task.status !== "ACTIVE";
     const overdue = isOverdue(task);
     const today = task.dueDateMillis !== null && task.dueDateMillis !== undefined && dayDiff(Date.now(), task.dueDateMillis) === 0;
-    const folder = getFolder(task.folderId);
+    const stars = effectiveStars(task);
     const subtasks = sanitizeSubtasks(task.subtasks);
     const hasSubtasks = subtasks.length > 0;
     const completedSubCount = subtasks.filter((st) => st.completed).length;
@@ -1962,30 +2146,23 @@
         })
       );
     }
-    if (folder) {
+    if (stars > 0) {
       metaChildren.push(
         el("span", {
-          className: "meta-pill",
-          style: { color: safeHex(folder.colorHex, "#2DD4BF"), background: hexAlpha(folder.colorHex, 0.14) },
-          textContent: `${folder.iconKey} ${folder.name}`
-        })
-      );
-    }
-    if (task.priority !== "NONE") {
-      metaChildren.push(
-        el("span", {
-          className: `meta-pill priority-${task.priority}`,
-          textContent: `! ${priorityLabel(task.priority)}`
+          className: "meta-pill star-badge" + (stars === 5 ? " high" : ""),
+          title: starRatingLabel(stars),
+          textContent: "★".repeat(stars)
         })
       );
     }
     task.tags.forEach((tn) => {
       const c = getTagColor(tn);
+      const em = getTagIcon(tn);
       metaChildren.push(
         el("span", {
           className: "meta-pill tag-pill",
           style: { color: c, background: hexAlpha(c, 0.18) },
-          textContent: `#${tn}`
+          textContent: `${em} #${tn}`
         })
       );
     });
@@ -2167,8 +2344,8 @@
       el("button", {
         type: "button",
         className: "icon-btn sm",
-        title: "Date, tags & priority",
-        "aria-label": "Date, tags and priority",
+        title: "Date, stars & tags",
+        "aria-label": "Date, stars and tags",
         onClick: () => openQuickTagPriorityModal(task)
       }, iconSvg(["M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z", { tag: "circle", attrs: { cx: "7", cy: "7", r: "1.5" } }], 14))
     ];
@@ -2257,15 +2434,16 @@
       });
     }
     ctxItems.push(
-      { label: "Date, tags & priority", icon: "📅", onClick: () => openQuickTagPriorityModal(task) },
+      { label: "Date, stars & tags", icon: "📅", onClick: () => openQuickTagPriorityModal(task) },
       { label: "Edit task", icon: "✏️", onClick: () => openTaskEditorModal(task) },
       { label: task.status === "SKIPPED" ? "Restore active" : "Skip task", icon: "⏭", onClick: () => setTaskStatus(task, task.status === "SKIPPED" ? "ACTIVE" : "SKIPPED") },
       { label: task.status === "ARCHIVED" ? "Unarchive" : "Archive", icon: "📦", onClick: () => setTaskStatus(task, task.status === "ARCHIVED" ? "ACTIVE" : "ARCHIVED") },
       { label: "Delete", icon: "🗑️", danger: true, onClick: () => deleteTaskWithUndo(task) }
     );
 
+    const starClass = stars > 0 && !isMuted ? ` star-${stars}` : "";
     cardEl = el("article", {
-      className: "task-card" + statusCardClass,
+      className: "task-card" + statusCardClass + starClass,
       onContextMenu: (e) => {
         e.preventDefault();
         openContextMenu(e.clientX, e.clientY, ctxItems);
@@ -2340,42 +2518,42 @@
       if (stat === "COMPLETED") card.classList.toggle("completed-card", completed.length > 0);
     });
 
-    // Quick-select folder buttons
+    // Quick-select TAGS buttons
     const fq = document.getElementById("folder-quick-row");
     if (fq) {
       clearChildren(fq);
-      const sortedFolders = [...state.folders].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-      if (sortedFolders.length > 0) {
+      const sortedTags = sortTagsList(state.tags);
+      if (sortedTags.length > 0) {
         fq.classList.remove("hidden");
-        const allActive = !ui.selectedFolderId;
+        const allActive = !ui.selectedTagName;
         const primaryColor = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2DD4BF";
         fq.appendChild(
           el("button", {
             type: "button",
             className: "folder-quick-btn" + (allActive ? " active" : ""),
             style: allActive ? { color: primaryColor, background: hexAlpha(primaryColor, 0.2) } : null,
-            onClick: () => { ui.selectedFolderId = null; renderAll(); }
+            onClick: () => { ui.selectedTagName = null; renderAll(); }
           }, [
             el("span", { textContent: "All" }),
             el("span", { className: "count", textContent: String(active.length) })
           ])
         );
-        sortedFolders.forEach((f) => {
-          const isSel = ui.selectedFolderId === f.id;
-          const cnt = active.filter((t) => t.folderId === f.id).length;
-          const fc = safeHex(f.colorHex, "#2DD4BF");
+        sortedTags.forEach((t) => {
+          const isSel = Boolean(ui.selectedTagName && ui.selectedTagName.toLowerCase() === t.name.toLowerCase());
+          const cnt = active.filter((task) => task.tags.some((tn) => tn.toLowerCase() === t.name.toLowerCase())).length;
+          const tc = safeHex(t.colorHex, "#818CF8");
           const children = [
-            el("span", { textContent: f.iconKey }),
-            el("span", { textContent: f.name })
+            el("span", { textContent: t.iconKey || "🏷️" }),
+            el("span", { textContent: `#${t.name}` })
           ];
           if (cnt > 0) children.push(el("span", { className: "count", textContent: String(cnt) }));
           fq.appendChild(
             el("button", {
               type: "button",
               className: "folder-quick-btn" + (isSel ? " active" : ""),
-              style: isSel ? { color: fc, background: hexAlpha(fc, 0.22) } : null,
+              style: isSel ? { color: tc, background: hexAlpha(tc, 0.22) } : null,
               onClick: () => {
-                ui.selectedFolderId = isSel ? null : f.id;
+                ui.selectedTagName = isSel ? null : t.name;
                 renderAll();
               }
             }, children)
@@ -2390,9 +2568,6 @@
     const af = document.getElementById("active-filters-row");
     clearChildren(af);
     const pills = [];
-    if (ui.selectedTagName) {
-      pills.push({ label: `#${ui.selectedTagName} ×`, clear: () => { ui.selectedTagName = null; } });
-    }
     if (ui.statFilter) {
       pills.push({ label: `${ui.statFilter} ×`, clear: () => { ui.statFilter = null; } });
     }
@@ -2408,7 +2583,6 @@
         type: "button",
         className: "chip",
         onClick: () => {
-          ui.selectedFolderId = null;
           ui.selectedTagName = null;
           ui.statFilter = null;
           ui.searchQuery = "";
@@ -2455,7 +2629,7 @@
         el("div", { className: "empty-state" }, [
           el("div", { textContent: "✓", style: { fontSize: "2rem", color: "var(--primary)" } }),
           el("h3", { textContent: ui.searchQuery.trim() ? "No matching tasks" : "All clear here" }),
-          el("p", { textContent: "Type above to quickly add a task with @folder, #tag, or !high." })
+          el("p", { textContent: "Type above to quickly add a task with #tag, !5 stars, or ~date." })
         ])
       );
       return;
@@ -2491,27 +2665,7 @@
   }
 
   function buildTaskGroups(tasks, groupBy) {
-    if (groupBy === "folder") {
-      const map = new Map();
-      for (const t of tasks) {
-        const key = t.folderId && getFolder(t.folderId) ? t.folderId : "__none__";
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(t);
-      }
-      const out = [];
-      const sortedFolders = [...state.folders].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-      sortedFolders.forEach((f) => {
-        if (map.has(f.id)) {
-          out.push({ key: "f:" + f.id, label: `${f.iconKey} ${f.name}`, color: safeHex(f.colorHex, "#2DD4BF"), items: map.get(f.id) });
-        }
-      });
-      if (map.has("__none__")) {
-        out.push({ key: "f:none", label: "No Folder", color: null, items: map.get("__none__") });
-      }
-      return out;
-    }
-
-    if (groupBy === "tag") {
+    if (groupBy === "tag" || groupBy === "folder") {
       const map = new Map();
       for (const t of tasks) {
         if (!t.tags.length) {
@@ -2525,19 +2679,28 @@
           }
         }
       }
+      const orderMap = new Map();
+      sortTagsList(state.tags).forEach((t, idx) => orderMap.set(t.name.toLowerCase(), idx));
       const out = [];
       for (const [key, val] of map.entries()) {
         if (key === "__untagged__") continue;
-        out.push({ key: "t:" + key, label: `#${val.name}`, color: getTagColor(val.name), items: val.items });
+        const icon = getTagIcon(val.name);
+        out.push({
+          key: "t:" + key,
+          label: `${icon} #${val.name}`,
+          color: getTagColor(val.name),
+          order: orderMap.has(key) ? orderMap.get(key) : 9999,
+          items: val.items
+        });
       }
-      out.sort((a, b) => a.label.localeCompare(b.label));
+      out.sort((a, b) => (a.order !== b.order ? a.order - b.order : a.label.localeCompare(b.label)));
       if (map.has("__untagged__")) {
         out.push({ key: "t:none", label: "Untagged", color: null, items: map.get("__untagged__") });
       }
       return out;
     }
 
-    // Default: Group by date
+    // Default: Group by date (new date → old date: Upcoming → Tomorrow → Today → Overdue → No Deadline)
     const overdue = [];
     const today = [];
     const tomorrow = [];
@@ -2557,10 +2720,10 @@
       }
     }
     const out = [];
-    if (overdue.length) out.push({ key: "d:overdue", label: "Overdue", color: "#fb7185", items: overdue });
-    if (today.length) out.push({ key: "d:today", label: "Today", color: "#2dd4bf", items: today });
-    if (tomorrow.length) out.push({ key: "d:tomorrow", label: "Tomorrow", color: "#38bdf8", items: tomorrow });
     if (upcoming.length) out.push({ key: "d:upcoming", label: "Upcoming", color: "#818cf8", items: upcoming });
+    if (tomorrow.length) out.push({ key: "d:tomorrow", label: "Tomorrow", color: "#38bdf8", items: tomorrow });
+    if (today.length) out.push({ key: "d:today", label: "Today", color: "#2dd4bf", items: today });
+    if (overdue.length) out.push({ key: "d:overdue", label: "Overdue", color: "#fb7185", items: overdue });
     if (noDate.length) out.push({ key: "d:nodate", label: "No Deadline", color: null, items: noDate });
     return out;
   }
@@ -2654,7 +2817,7 @@
       const k = toDayKey(dt.getTime());
       const dayTasks = byDay.get(k) || [];
       const activeDayTasks = dayTasks.filter((t) => t.status === "ACTIVE");
-      const hasOverdueOrHigh = activeDayTasks.some((t) => isOverdue(t) || t.priority === "HIGH");
+      const hasOverdueOrHigh = activeDayTasks.some((t) => isOverdue(t) || effectiveStars(t) >= 4);
       const dayGCal = gcalEventsForDayKey(k);
       const dots = [];
       for (let i = 0; i < Math.min(3, activeDayTasks.length); i++) {
@@ -3204,38 +3367,49 @@
   // Render: Settings View
   // ---------------------------------------------------------------------------
   function renderSettings() {
-    // Folders list
-    const fl = document.getElementById("settings-folders-list");
-    clearChildren(fl);
-    const sortedFolders = [...state.folders].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    if (sortedFolders.length === 0) {
-      fl.appendChild(el("p", { className: "subtitle", textContent: "No folders yet." }));
-    } else {
-      sortedFolders.forEach((f) => {
-        fl.appendChild(
-          el("div", { className: "manage-item" }, [
-            el("span", { textContent: f.iconKey, style: { fontSize: "1.1rem" } }),
-            el("span", { className: "name", textContent: f.name }),
-            el("button", { type: "button", className: "icon-btn sm", "aria-label": "Edit folder", onClick: () => openFolderEditorModal(f) }, "✏️"),
-            el("button", { type: "button", className: "icon-btn sm danger", "aria-label": "Delete folder", onClick: () => deleteFolder(f) }, "🗑️")
-          ])
-        );
-      });
-    }
-
-    // Tags list
+    // TAGS list (customizable like folders: emoji, color, active/due count)
     const tl = document.getElementById("settings-tags-list");
     clearChildren(tl);
-    if (state.tags.length === 0) {
-      tl.appendChild(el("p", { className: "subtitle", textContent: "No tags yet." }));
+    const sortedTags = sortTagsList(state.tags);
+    if (sortedTags.length === 0) {
+      tl.appendChild(el("p", { className: "subtitle", textContent: "No tags yet. Tap + Tag to create one." }));
     } else {
-      state.tags.forEach((t) => {
+      sortedTags.forEach((t) => {
         const c = safeHex(t.colorHex, "#818CF8");
+        const activeCount = state.tasks.filter((task) => task.status === "ACTIVE" && task.tags.some((tn) => tn.toLowerCase() === t.name.toLowerCase())).length;
+        const dueCount = state.tasks.filter((task) => isOverdue(task) && task.tags.some((tn) => tn.toLowerCase() === t.name.toLowerCase())).length;
+        const metaText = activeCount === 0
+          ? "No active tasks"
+          : `${activeCount} active${dueCount > 0 ? ` · ${dueCount} due` : ""}`;
         tl.appendChild(
-          el("span", { className: "tag-manage-pill", style: { background: hexAlpha(c, 0.14), color: c } }, [
-            el("span", { textContent: `#${t.name}` }),
-            el("button", { type: "button", "aria-label": "Edit tag", style: { fontSize: "0.78rem" }, onClick: () => openTagEditorModal(t) }, "✏️"),
-            el("button", { type: "button", "aria-label": "Delete tag", style: { fontSize: "0.86rem", color: "var(--overdue)" }, onClick: () => deleteTag(t) }, "×")
+          el("div", {
+            className: "tag-manager-card",
+            style: { cursor: "pointer" },
+            onClick: () => openTagEditorModal(t)
+          }, [
+            el("div", {
+              className: "tag-manager-icon",
+              style: { background: hexAlpha(c, 0.18), color: c },
+              textContent: t.iconKey || "🏷️"
+            }),
+            el("div", { className: "tag-manager-info" }, [
+              el("div", { className: "tag-manager-name", style: { color: c }, textContent: `#${t.name}` }),
+              el("div", { className: "tag-manager-meta", textContent: metaText })
+            ]),
+            el("div", { className: "tag-manager-actions" }, [
+              el("button", {
+                type: "button",
+                className: "icon-btn sm",
+                "aria-label": "Edit tag",
+                onClick: (e) => { e.stopPropagation(); openTagEditorModal(t); }
+              }, "✏️"),
+              el("button", {
+                type: "button",
+                className: "icon-btn sm danger",
+                "aria-label": "Delete tag",
+                onClick: (e) => { e.stopPropagation(); deleteTag(t); }
+              }, "🗑️")
+            ])
           ])
         );
       });
@@ -3410,8 +3584,8 @@
     });
   }
 
-  document.getElementById("btn-settings-add-folder").addEventListener("click", () => openFolderEditorModal(null));
-  document.getElementById("btn-settings-add-tag").addEventListener("click", () => openTagEditorModal(null));
+  const settingsAddTagBtn = document.getElementById("btn-settings-add-tag");
+  if (settingsAddTagBtn) settingsAddTagBtn.addEventListener("click", () => openTagEditorModal(null));
 
   document.querySelectorAll("#theme-mode-row .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
@@ -3575,7 +3749,7 @@
   function openTaskEditorModal(existing, prefill) {
     const isEdit = Boolean(existing);
     const opts = prefill || {};
-    let selectedPriority = isEdit ? existing.priority : (opts.priority || "NONE");
+    let selectedStars = isEdit ? effectiveStars(existing) : normalizeStarRating(opts.starRating, opts.priority);
     let recurrenceType = isEdit ? normalizeRecurrenceType(existing.recurrenceType) : "NONE";
     let recurrenceDays = isEdit ? normalizeRecurrenceDays(existing.recurrenceIntervalDays) : 1;
     let tags = isEdit ? [...existing.tags] : [...(opts.tags || [])];
@@ -3606,11 +3780,6 @@
       className: "text-input",
       value: initialTime
     });
-    const folderSelect = el("select", { className: "select-input" }, [
-      el("option", { value: "" }, "No folder"),
-      ...state.folders.map((f) => el("option", { value: f.id }, `${f.iconKey} ${f.name}`))
-    ]);
-    folderSelect.value = isEdit ? (existing.folderId || "") : (opts.folderId || "");
 
     const reminderCheck = el("input", {
       type: "checkbox",
@@ -3691,21 +3860,8 @@
     repeatWrap.appendChild(repeatRow);
     repeatWrap.appendChild(repeatCustomRow);
 
-    // Priority chips
-    const prioRow = el("div", { className: "chips-row" });
-    function renderPrioChips() {
-      clearChildren(prioRow);
-      ["NONE", "LOW", "MEDIUM", "HIGH"].forEach((p) => {
-        prioRow.appendChild(
-          el("button", {
-            type: "button",
-            className: "chip" + (selectedPriority === p ? " active" : ""),
-            onClick: () => { selectedPriority = p; renderPrioChips(); }
-          }, priorityLabel(p))
-        );
-      });
-    }
-    renderPrioChips();
+    // 5-Star Priority Rating bar
+    const starBar = createStarRatingBar(selectedStars, (val) => { selectedStars = val; });
 
     // Tag tiles + '+' button
     const tagsRow = el("div", { className: "chips-row" });
@@ -3736,14 +3892,33 @@
 
     function renderModalTags() {
       clearChildren(tagsRow);
+      const sortedKnown = sortTagsList(state.tags);
+      sortedKnown.forEach((st) => {
+        const isSel = tags.some((tn) => tn.toLowerCase() === st.name.toLowerCase());
+        const c = safeHex(st.colorHex, "#818CF8");
+        tagsRow.appendChild(
+          el("button", {
+            type: "button",
+            className: "chip" + (isSel ? " active" : ""),
+            style: isSel ? { color: c, background: hexAlpha(c, 0.22), borderColor: hexAlpha(c, 0.5) } : null,
+            onClick: () => {
+              if (isSel) tags = tags.filter((x) => x.toLowerCase() !== st.name.toLowerCase());
+              else tags.push(st.name);
+              renderModalTags();
+            }
+          }, `${st.iconKey || "🏷️"} #${st.name}`)
+        );
+      });
+      // Also render any ad-hoc tags not in state.tags yet
       tags.forEach((tn) => {
+        if (sortedKnown.some((st) => st.name.toLowerCase() === tn.toLowerCase())) return;
         const c = getTagColor(tn);
         tagsRow.appendChild(
           el("span", {
             className: "meta-pill",
-            style: { color: c, background: hexAlpha(c, 0.16), padding: "4px 9px", fontSize: "0.8rem" }
+            style: { color: c, background: hexAlpha(c, 0.16), padding: "5px 10px", fontSize: "0.82rem" }
           }, [
-            el("span", { textContent: `#${tn}` }),
+            el("span", { textContent: `🏷️ #${tn}` }),
             el("button", {
               type: "button",
               "aria-label": `Remove ${tn}`,
@@ -3763,29 +3938,15 @@
             renderModalTags();
             if (showTagInput) setTimeout(() => inlineTagInput.focus(), 10);
           }
-        }, "+")
+        }, "+ New")
       );
       if (showTagInput) {
-        const pickRow = el("div", { style: { width: "100%", display: "flex", flexDirection: "column", gap: "6px", marginTop: "4px" } }, [
-          el("div", { style: { display: "flex", gap: "6px" } }, [
+        tagsRow.appendChild(
+          el("div", { style: { width: "100%", display: "flex", gap: "6px", marginTop: "6px" } }, [
             inlineTagInput,
             el("button", { type: "button", className: "btn-soft small", onClick: commitInlineTag }, "Add")
           ])
-        ]);
-        const suggestions = state.tags.filter((st) => !tags.some((t) => t.toLowerCase() === st.name.toLowerCase()));
-        if (suggestions.length) {
-          pickRow.appendChild(
-            el("div", { className: "chips-row" }, suggestions.map((st) =>
-              el("button", {
-                type: "button",
-                className: "chip",
-                style: { fontSize: "0.76rem", padding: "3px 8px" },
-                onClick: () => { tags.push(st.name); showTagInput = false; renderModalTags(); }
-              }, `#${st.name}`)
-            ))
-          );
-        }
-        tagsRow.appendChild(pickRow);
+        );
       }
     }
     renderModalTags();
@@ -3829,11 +3990,12 @@
       const payload = {
         title,
         notes: notesArea.value.trim(),
-        folderId: folderSelect.value,
+        folderId: "",
         tags,
         dueDateMillis,
         hasDueTime,
-        priority: selectedPriority,
+        priority: starsToPriority(selectedStars),
+        starRating: selectedStars,
         reminderEnabled: dueDateMillis !== null && reminderCheck.checked,
         reminderOffsetMinutes: Number(reminderSelect.value) || 0,
         subtasks: cleanSubs,
@@ -3870,7 +4032,7 @@
     }
 
     // Enter jumps to next field instead of staying trapped
-    const fieldOrder = [titleInput, dateField.focusEl, timeInput, folderSelect];
+    const fieldOrder = [titleInput, dateField.focusEl, timeInput];
     fieldOrder.forEach((ctrl, idx) => {
       ctrl.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
@@ -3912,17 +4074,13 @@
           timeInput
         ])
       ]),
-      el("div", { className: "field-group" }, [
-        el("label", { className: "field-label", textContent: "Folder" }),
-        folderSelect
-      ]),
       repeatWrap,
       el("div", { className: "field-group" }, [
-        el("span", { className: "field-label", textContent: "Priority" }),
-        prioRow
+        el("span", { className: "field-label", textContent: "Priority (Stars)" }),
+        starBar.el
       ]),
       el("div", { className: "field-group" }, [
-        el("span", { className: "field-label", textContent: "Tags" }),
+        el("span", { className: "field-label", textContent: "TAGS" }),
         tagsRow
       ]),
       el("div", { className: "split-2", style: { alignItems: "center" } }, [
@@ -4054,15 +4212,10 @@
     setTimeout(() => titleInput.focus(), 20);
   }
 
-  // Quick Group, Date, Tags & Priority picker (desktop counterpart to left-to-right swipe)
+  // Quick Date, Stars & TAGS picker (desktop counterpart to left-to-right swipe)
   function openQuickTagPriorityModal(task) {
-    let selectedPriority = task.priority;
+    let selectedStars = effectiveStars(task);
     let selectedTags = [...task.tags];
-    const folderSelect = el("select", { className: "select-input" }, [
-      el("option", { value: "" }, "No group / folder"),
-      ...state.folders.map((f) => el("option", { value: f.id }, `${f.iconKey} ${f.name}`))
-    ]);
-    folderSelect.value = task.folderId || "";
     const initialDayKey = (task.dueDateMillis !== null && task.dueDateMillis !== undefined)
       ? toDayKey(task.dueDateMillis)
       : "";
@@ -4071,38 +4224,28 @@
       ariaLabel: "Deadline date"
     });
 
-    const prioRow = el("div", { className: "chips-row" });
-    function renderPrio() {
-      clearChildren(prioRow);
-      ["NONE", "LOW", "MEDIUM", "HIGH"].forEach((p) => {
-        prioRow.appendChild(
-          el("button", {
-            type: "button",
-            className: "chip" + (selectedPriority === p ? " active" : ""),
-            onClick: () => { selectedPriority = p; renderPrio(); }
-          }, priorityLabel(p))
-        );
-      });
-    }
-    renderPrio();
+    const starBar = createStarRatingBar(selectedStars, (val) => { selectedStars = val; });
 
     const tagRow = el("div", { className: "chips-row" });
-    const allNames = new Set(state.tags.map((t) => t.name));
+    const allNames = new Set(sortTagsList(state.tags).map((t) => t.name));
     selectedTags.forEach((t) => allNames.add(t));
     function renderTags() {
       clearChildren(tagRow);
       Array.from(allNames).forEach((name) => {
         const active = selectedTags.some((t) => t.toLowerCase() === name.toLowerCase());
+        const c = getTagColor(name);
+        const em = getTagIcon(name);
         tagRow.appendChild(
           el("button", {
             type: "button",
             className: "chip" + (active ? " active" : ""),
+            style: active ? { color: c, background: hexAlpha(c, 0.22), borderColor: hexAlpha(c, 0.5) } : null,
             onClick: () => {
               if (active) selectedTags = selectedTags.filter((t) => t.toLowerCase() !== name.toLowerCase());
               else selectedTags.push(name);
               renderTags();
             }
-          }, `#${name}`)
+          }, `${em} #${name}`)
         );
       });
     }
@@ -4123,7 +4266,7 @@
 
     openModal([
       el("div", { className: "modal-header" }, [
-        el("h2", { textContent: "Group, Date & Tags" }),
+        el("h2", { textContent: "Date, Stars & TAGS" }),
         el("button", {
           type: "button",
           className: "btn-primary small",
@@ -4140,8 +4283,9 @@
               task.reminderEnabled = false;
             }
             selectedTags.forEach(ensureTagExists);
-            task.folderId = folderSelect.value;
-            task.priority = selectedPriority;
+            task.folderId = "";
+            task.starRating = selectedStars;
+            task.priority = starsToPriority(selectedStars);
             task.tags = selectedTags;
             task.updatedAtMs = Date.now();
             saveState();
@@ -4153,15 +4297,11 @@
       ]),
       el("div", { className: "subtitle", textContent: task.title }),
       el("div", { className: "field-group" }, [
-        el("label", { className: "field-label", textContent: "Group / Folder" }),
-        folderSelect
-      ]),
-      el("div", { className: "field-group" }, [
         el("label", { className: "field-label", textContent: "Deadline date" }),
         dateField.el
       ]),
-      el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "Priority" }), prioRow]),
-      el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "Tags" }), tagRow]),
+      el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "Priority (Stars)" }), starBar.el]),
+      el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "TAGS" }), tagRow]),
       el("div", { className: "row-gap", style: { flexWrap: "nowrap" } }, [
         newTagInput,
         el("button", { type: "button", className: "btn-soft small", onClick: addCustom }, "Add")
@@ -4618,12 +4758,23 @@
 
   function openTagEditorModal(existing) {
     const isEdit = Boolean(existing);
+    let emoji = isEdit ? (existing.iconKey || "🏷️") : "🏷️";
     let colorHex = isEdit ? existing.colorHex : SWATCH_COLORS[state.tags.length % SWATCH_COLORS.length];
     const nameInput = el("input", {
       type: "text",
       className: "text-input",
       placeholder: "Tag name (no # needed)",
       value: isEdit ? existing.name : ""
+    });
+    const customEmojiInput = el("input", {
+      type: "text",
+      className: "text-input",
+      placeholder: "Emoji",
+      style: { width: "70px", textAlign: "center", fontSize: "1.2rem" },
+      value: emoji
+    });
+    customEmojiInput.addEventListener("input", () => {
+      emoji = customEmojiInput.value.trim().slice(0, 8) || "🏷️";
     });
 
     function save() {
@@ -4635,6 +4786,7 @@
       if (isEdit) {
         const oldName = existing.name;
         existing.name = name;
+        existing.iconKey = emoji;
         existing.colorHex = colorHex;
         existing.updatedAtMs = now;
         savedTag = existing;
@@ -4652,8 +4804,12 @@
         }
       } else {
         if (!state.tags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
-          savedTag = { id: uid(), name, colorHex, createdAtMs: now, updatedAtMs: now };
+          const nextSort = state.tags.reduce((mx, t) => Math.max(mx, Number(t.sortOrder) || 0), -1) + 1;
+          savedTag = { id: uid(), name, iconKey: emoji, colorHex, sortOrder: nextSort, createdAtMs: now, updatedAtMs: now };
           state.tags.push(savedTag);
+        } else {
+          showToast(`Tag #${name} already exists`);
+          return;
         }
       }
       saveState();
@@ -4670,10 +4826,20 @@
     openModal([
       el("div", { className: "modal-header" }, [
         el("h2", { textContent: isEdit ? "Edit Tag" : "New Tag" }),
-        el("button", { type: "button", className: "btn-primary small", onClick: save }, "Save")
+        el("div", { className: "row-gap" }, [
+          isEdit ? el("button", { type: "button", className: "btn-soft danger small", onClick: () => { closeModal(); deleteTag(existing); } }, "Delete") : null,
+          el("button", { type: "button", className: "btn-primary small", onClick: save }, "Save")
+        ])
       ]),
-      el("div", { className: "field-group" }, [nameInput]),
-      el("div", { className: "field-group" }, [el("span", { className: "field-label", textContent: "Color" }), buildColorSwatches(colorHex, (hex) => { colorHex = hex; })]),
+      el("div", { className: "row-gap", style: { flexWrap: "nowrap" } }, [customEmojiInput, nameInput]),
+      el("div", { className: "field-group" }, [
+        el("span", { className: "field-label", textContent: "Choose emoji icon" }),
+        buildEmojiPicker(TAG_EMOJIS, emoji, (em) => { emoji = em; customEmojiInput.value = em; })
+      ]),
+      el("div", { className: "field-group" }, [
+        el("span", { className: "field-label", textContent: "Color" }),
+        buildColorSwatches(colorHex, (hex) => { colorHex = hex; })
+      ]),
       el("div", { className: "modal-footer" }, [el("button", { type: "button", className: "btn-text", onClick: closeModal }, "Cancel")])
     ]);
     setTimeout(() => nameInput.focus(), 20);
@@ -4958,7 +5124,7 @@
             curP.defaultReminderOffsetMinutes = Math.min(10080, Math.max(0, Math.round(Number(data.defaultReminderOffsetMinutes))));
           }
           if (["date", "folder", "tag"].includes(data.groupBy)) {
-            curP.groupBy = data.groupBy;
+            curP.groupBy = data.groupBy === "folder" ? "tag" : data.groupBy;
           }
           if (typeof data.showGoogleCalendarEvents === "boolean") {
             curP.showGoogleCalendarEvents = data.showGoogleCalendarEvents;

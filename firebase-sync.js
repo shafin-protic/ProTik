@@ -296,11 +296,32 @@ function folderUpdatePayload(f) {
   };
 }
 
+function normalizeStarRating(raw, fallbackPriority) {
+  if (raw !== undefined && raw !== null && raw !== "" && Number.isFinite(Number(raw))) {
+    return Math.min(5, Math.max(0, Math.round(Number(raw))));
+  }
+  const p = String(fallbackPriority || "").toUpperCase();
+  if (p === "HIGH") return 5;
+  if (p === "MEDIUM") return 3;
+  if (p === "LOW") return 1;
+  return 0;
+}
+
+function starsToPriority(stars) {
+  const n = Math.min(5, Math.max(0, Math.round(Number(stars) || 0)));
+  if (n >= 4) return "HIGH";
+  if (n === 3) return "MEDIUM";
+  if (n >= 1) return "LOW";
+  return "NONE";
+}
+
 function tagCreatePayload(uid, t) {
   return {
     userId: uid,
     name: String(t.name || "").trim().replace(/^#+/, "").slice(0, 32) || "tag",
     colorHex: safeHex(t.colorHex, "#818CF8"),
+    iconKey: String(t.iconKey || "🏷️").trim().slice(0, 32) || "🏷️",
+    sortOrder: Math.min(10000, Math.max(0, Math.round(Number(t.sortOrder) || 0))),
     createdAt: sdk.fsMod.serverTimestamp(),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
@@ -310,6 +331,8 @@ function tagUpdatePayload(t) {
   return {
     name: String(t.name || "").trim().replace(/^#+/, "").slice(0, 32) || "tag",
     colorHex: safeHex(t.colorHex, "#818CF8"),
+    iconKey: String(t.iconKey || "🏷️").trim().slice(0, 32) || "🏷️",
+    sortOrder: Math.min(10000, Math.max(0, Math.round(Number(t.sortOrder) || 0))),
     updatedAt: sdk.fsMod.serverTimestamp()
   };
 }
@@ -356,6 +379,7 @@ function normalizeRecurrenceDays(raw) {
 
 function taskCreatePayload(uid, t) {
   const hasDue = t.dueDateMillis !== null && t.dueDateMillis !== undefined && Number.isFinite(Number(t.dueDateMillis)) && Number(t.dueDateMillis) >= 0;
+  const starRating = normalizeStarRating(t.starRating, t.priority);
   const payload = {
     userId: uid,
     title: String(t.title || "").trim().slice(0, 200) || "Untitled task",
@@ -363,7 +387,8 @@ function taskCreatePayload(uid, t) {
     folderId: String(t.folderId || "").trim().slice(0, 128),
     tags: cleanTaskTags(t.tags),
     hasDueTime: hasDue && Boolean(t.hasDueTime),
-    priority: ["NONE", "LOW", "MEDIUM", "HIGH"].includes(t.priority) ? t.priority : "NONE",
+    priority: starsToPriority(starRating),
+    starRating,
     status: ["ACTIVE", "COMPLETED", "SKIPPED", "ARCHIVED"].includes(t.status) ? t.status : "ACTIVE",
     reminderEnabled: hasDue && Boolean(t.reminderEnabled),
     reminderOffsetMinutes: Math.min(10080, Math.max(0, Math.round(Number(t.reminderOffsetMinutes) || 0))),
@@ -381,6 +406,7 @@ function taskCreatePayload(uid, t) {
 
 function taskUpdatePayload(t) {
   const hasDue = t.dueDateMillis !== null && t.dueDateMillis !== undefined && Number.isFinite(Number(t.dueDateMillis)) && Number(t.dueDateMillis) >= 0;
+  const starRating = normalizeStarRating(t.starRating, t.priority);
   return {
     title: String(t.title || "").trim().slice(0, 200) || "Untitled task",
     notes: String(t.notes || "").trim().slice(0, 2000),
@@ -388,7 +414,8 @@ function taskUpdatePayload(t) {
     tags: cleanTaskTags(t.tags),
     dueDateMillis: hasDue ? Math.round(Number(t.dueDateMillis)) : sdk.fsMod.deleteField(),
     hasDueTime: hasDue && Boolean(t.hasDueTime),
-    priority: ["NONE", "LOW", "MEDIUM", "HIGH"].includes(t.priority) ? t.priority : "NONE",
+    priority: starsToPriority(starRating),
+    starRating,
     status: ["ACTIVE", "COMPLETED", "SKIPPED", "ARCHIVED"].includes(t.status) ? t.status : "ACTIVE",
     reminderEnabled: hasDue && Boolean(t.reminderEnabled),
     reminderOffsetMinutes: Math.min(10080, Math.max(0, Math.round(Number(t.reminderOffsetMinutes) || 0))),
@@ -420,6 +447,8 @@ function docToTag(d) {
     id: d.id,
     name: String(data.name || "").trim().replace(/^#+/, "").slice(0, 32) || "tag",
     colorHex: safeHex(data.colorHex, "#818CF8"),
+    iconKey: String(data.iconKey || "🏷️").trim().slice(0, 32) || "🏷️",
+    sortOrder: Number.isFinite(Number(data.sortOrder)) ? Math.min(10000, Math.max(0, Math.round(Number(data.sortOrder)))) : 0,
     createdAtMs: timestampToMs(data.createdAt, now),
     updatedAtMs: timestampToMs(data.updatedAt, now)
   };
@@ -429,6 +458,7 @@ function docToTask(d) {
   const data = d.data({ serverTimestamps: "estimate" }) || {};
   const now = Date.now();
   const hasDue = typeof data.dueDateMillis === "number" && Number.isFinite(data.dueDateMillis) && data.dueDateMillis >= 0;
+  const starRating = normalizeStarRating(data.starRating, data.priority);
   return {
     id: d.id,
     title: String(data.title || "").trim().slice(0, 200) || "Untitled task",
@@ -437,7 +467,8 @@ function docToTask(d) {
     tags: cleanTaskTags(data.tags),
     dueDateMillis: hasDue ? data.dueDateMillis : null,
     hasDueTime: hasDue && Boolean(data.hasDueTime),
-    priority: ["NONE", "LOW", "MEDIUM", "HIGH"].includes(data.priority) ? data.priority : "NONE",
+    priority: starsToPriority(starRating),
+    starRating,
     status: ["ACTIVE", "COMPLETED", "SKIPPED", "ARCHIVED"].includes(data.status) ? data.status : "ACTIVE",
     reminderEnabled: hasDue && Boolean(data.reminderEnabled),
     reminderOffsetMinutes: Number.isFinite(Number(data.reminderOffsetMinutes)) ? Number(data.reminderOffsetMinutes) : 0,
@@ -586,7 +617,7 @@ function buildSettingsPayload(uid, partial) {
       payload.defaultReminderOffsetMinutes = Math.min(10080, Math.max(0, Math.round(Number(p.defaultReminderOffsetMinutes))));
     }
     if (["date", "folder", "tag"].includes(p.groupBy)) {
-      payload.groupBy = p.groupBy;
+      payload.groupBy = p.groupBy === "folder" ? "tag" : p.groupBy;
     }
     if (typeof p.showGoogleCalendarEvents === "boolean") {
       payload.showGoogleCalendarEvents = p.showGoogleCalendarEvents;
